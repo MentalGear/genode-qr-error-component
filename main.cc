@@ -1,9 +1,9 @@
 /*
  * \brief  Sculpt diagnostic-QR component
  * \detail Subscribes to existing Genode reports, packs a compact diagnostic
- *         bundle, deflates it (raw, preset dictionary), QR-encodes it, and
- *         renders the matrix to a GUI view. Fires only when a runtime child
- *         actually fails, debounced, so it needs no keyboard/mouse/network.
+ *         bundle, QR-encodes it, and renders the matrix to a GUI view.
+ *         Fires only when a runtime child actually fails, debounced, so it
+ *         needs no keyboard/mouse/network.
  *
  * Revision 2 -- applies the expert-review fixes:
  *   #1  fb re-construct guarded (destruct before construct; re-buffer only on
@@ -13,16 +13,17 @@
  *   #4  version cap is low + configurable (default 12), not 40
  *   #5  render gated on a real failure + debounced; skipped if unchanged
  *   #6  Packer reserves before writing; sets a truncation flag; 255 cap
- *   #7  bundle carries {magic, format_ver, dict_ver} + uptime
+ *   #7  bundle carries {magic, format_ver} + uptime
  *   #8  PCI USB-controller match handles both report encodings (defensive)
- *   #10 DEF_MAX > RAW_MAX
  *   + config-driven tunables; multi-failure capture; human-readable log line
  *
  * M1 additions:
- *   - Gui view management (create_view / Geometry / To_front) so the window
- *     auto-raises without user input (NFR-1).
- *   - Report::Connection "dialog" publishes instruction text; menu_view in the
- *     run file renders it using Sculpt fonts (FR-10).
+ *   - Sculpt-native display: single Gui::Top_level_view through Sculpt WM;
+ *     instruction text rendered via Tff_font+Text_painter directly into the
+ *     framebuffer (no separate menu_view needed). Raises without user input
+ *     (NFR-1, FR-10).
+ *   - No zlib: bundle is encoded raw; typical payload ~80 bytes, fits in
+ *     version-10 QR (ECC-Q capacity 271 bytes) with room to spare.
  */
 
 #include <base/component.h>
@@ -36,13 +37,13 @@
 #include <gui_session/connection.h>
 #include <timer_session/connection.h>
 #include <os/pixel_rgb888.h>
-#include <os/reporter.h>
+#include <os/surface.h>
+#include <util/color.h>
+#include <util/utf8.h>
+#include <nitpicker_gfx/tff_font.h>
+#include <nitpicker_gfx/text_painter.h>
 
-/* libports -- suppress libc sys/types.h dev_t narrowing in zconf.h */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wconversion"
-#include <zlib.h>
-#pragma GCC diagnostic pop
+extern char _binary_default_tff_start[];
 
 /* vendor Nayuki's qrcodegen.{h,c} (MIT) next to this file; pin its version. */
 extern "C" {
@@ -52,13 +53,8 @@ extern "C" {
 namespace Qr_diag { struct Main; using namespace Genode; }
 
 
-/* ------------------------------------------------------------------ *
- * Wire-format constants. Bump DICT_VER whenever `dict` changes and    *
- * FORMAT_VER whenever the field layout changes. The decoder keys off  *
- * these; without them a dict/schema edit silently corrupts old        *
- * decoders (review #7).                                               *
- * ------------------------------------------------------------------ */
-enum { QR_MAGIC = 0x51 /*'Q'*/, FORMAT_VER = 1, DICT_VER = 1 };
+/* Wire-format versioning: bump FORMAT_VER whenever field layout changes. */
+enum { QR_MAGIC = 0x51 /*'Q'*/, FORMAT_VER = 2 };
 
 enum {                       /* field tags */
 	TAG_BUILD   = 0x01,      /* build/version string                  */
@@ -69,13 +65,6 @@ enum {                       /* field tags */
 	TAG_TRUNC   = 0xfe,      /* bundle was truncated to fit            */
 	TAG_END     = 0xff,
 };
-
-/* Preset deflate dictionary -- residual tokens after binary packing.
- * Re-derive from real packed samples (zstd --train) and bump DICT_VER. */
-static unsigned char const dict[] =
-	"runtimedriverusb_hidusb_hostplatformpciehciuhcixhci"
-	"bcm5974wellspringincompletebinaryexited";
-static Genode::size_t const dict_len = sizeof(dict) - 1;
 
 
 /* Bounds-checked, reservation-based binary writer (review #6). */
@@ -132,9 +121,11 @@ struct Qr_diag::Main
 	/* ---- optional reports: tolerate an unresolved route (review #2) ---- */
 	Constructible<Attached_rom_dataspace> _ver_rom { };
 
-	Timer::Connection    _timer         { _env };
-	Gui::Connection      _gui           { _env, "qr_diag" };
-	Expanding_reporter   _dialog_report { _env, "dialog", "dialog" };
+	Timer::Connection  _timer { _env };
+	Gui::Connection    _gui   { _env, "qr_diag" };
+
+	Tff_font::Static_glyph_buffer<8192> _font_buf { };
+	Tff_font _font { _binary_default_tff_start, _font_buf };
 
 	Constructible<Gui::Top_level_view> _view { };
 
@@ -143,10 +134,8 @@ struct Qr_diag::Main
 	Genode::uint64_t _last_sig = 0;              /* skip identical renders */
 
 	/* scratch */
-	static constexpr Genode::size_t RAW_MAX = 1024;
-	static constexpr Genode::size_t DEF_MAX = RAW_MAX + RAW_MAX/1000 + 64; /* #10 */
+	static constexpr Genode::size_t RAW_MAX = 512;   /* raw bundle; fits any v<=15 QR */
 	unsigned char _raw[RAW_MAX];
-	unsigned char _def[DEF_MAX];
 
 	static constexpr Genode::size_t QR_BUF = qrcodegen_BUFFER_LEN_FOR_VERSION(VERSION_CEIL);
 	unsigned char _qr [QR_BUF];
@@ -157,6 +146,7 @@ struct Qr_diag::Main
 
 	Main(Env &env) : _env(env)
 	{
+		log("qr_diag: started (Genode 26.05, Sculpt-native display)");
 		_load_config();
 		try { _ver_rom.construct(_env, "build_info"); }
 		catch (...) { /* optional -- absent is fine */ }
@@ -202,13 +192,13 @@ struct Qr_diag::Main
 		return n;
 	}
 
-	/* ---- pack the bundle. minimal=true drops the device list so the
-	 *      payload still fits a low-version QR (graceful fallback, #3). ---- */
+	/* Pack the bundle. minimal=true drops the device list so the
+	 * payload fits a lower-version QR (graceful fallback, #3). */
 	Genode::size_t _pack(bool minimal, unsigned &n_failures)
 	{
 		Packer p(_raw, RAW_MAX);
 
-		p.u8(QR_MAGIC); p.u8(FORMAT_VER); p.u8(DICT_VER);
+		p.u8(QR_MAGIC); p.u8(FORMAT_VER);
 
 		Genode::uint64_t const up_ms = _timer.curr_time().trunc_to_plain_ms().value;
 		p.tag(TAG_UPTIME); p.u32((Genode::uint32_t)up_ms);
@@ -258,28 +248,14 @@ struct Qr_diag::Main
 		return p.len;
 	}
 
-	Genode::size_t _deflate(Genode::size_t raw_len)
-	{
-		z_stream zs { };
-		if (deflateInit2(&zs, Z_BEST_COMPRESSION, Z_DEFLATED, -15, 9,
-		                 Z_DEFAULT_STRATEGY) != Z_OK) return 0;
-		deflateSetDictionary(&zs, dict, (uInt)dict_len);
-		zs.next_in  = _raw; zs.avail_in  = (uInt)raw_len;
-		zs.next_out = _def; zs.avail_out = (uInt)DEF_MAX;
-		Genode::size_t out = (deflate(&zs, Z_FINISH) == Z_STREAM_END)
-		                   ? DEF_MAX - zs.avail_out : 0;
-		deflateEnd(&zs);
-		return out;
-	}
-
-	/* try to QR-encode `def_len` bytes within the version cap; returns true
+	/* QR-encode raw_len bytes from _raw within the version cap; returns true
 	 * on success (modules written to _qr). The encoder is the authority on
 	 * capacity -- no hand-rolled size guess (#3). */
-	bool _encode(Genode::size_t def_len)
+	bool _encode(Genode::size_t raw_len)
 	{
-		if (def_len == 0 || def_len > QR_BUF) return false;
-		Genode::memcpy(_tmp, _def, def_len);
-		return qrcodegen_encodeBinary(_tmp, def_len, _qr, _cfg.ecc,
+		if (raw_len == 0 || raw_len > QR_BUF) return false;
+		Genode::memcpy(_tmp, _raw, raw_len);
+		return qrcodegen_encodeBinary(_tmp, raw_len, _qr, _cfg.ecc,
 		                              qrcodegen_VERSION_MIN, (int)_cfg.version_cap,
 		                              qrcodegen_Mask_AUTO, true);
 	}
@@ -313,82 +289,88 @@ struct Qr_diag::Main
 		Genode::size_t raw_len = _pack(false, n);
 		if (n == 0) return;                         /* recovered during debounce */
 
-		Genode::size_t def_len = _deflate(raw_len);
-		bool ok = _encode(def_len);
+		bool ok = _encode(raw_len);
 
 		if (!ok) {                                  /* graceful degradation (#3) */
 			raw_len = _pack(true, n);               /* drop device list */
-			def_len = _deflate(raw_len);
-			ok = _encode(def_len);
+			ok = _encode(raw_len);
 		}
 		if (!ok) {
 			warning("diagnostic payload exceeds version-", _cfg.version_cap,
-			        " QR even when minimal -- needs structured-append/animated");
+			        " QR even when minimal -- increase version_cap");
 			return;
 		}
 
 		_render(qrcodegen_getSize(_qr));
 
-		/* Instruction text (FR-10) rendered via menu_view reading the
-		 * "dialog" report published by _publish_dialog() inside _render(). */
 		log("diag QR ready: failures=", n, " raw=", raw_len,
-		    " deflated=", def_len, " modules=", qrcodegen_getSize(_qr),
-		    " (fmt v", (int)FORMAT_VER, " dict v", (int)DICT_VER, ")");
+		    " modules=", qrcodegen_getSize(_qr),
+		    " (fmt v", (int)FORMAT_VER, ")");
 	}
 
 	/* =====================================================================
-	 * GUI RENDER -- Sculpt/wm-aware: view is created once and raised via
-	 * the command queue; the framebuffer dataspace is re-mapped only when
-	 * the pixel area changes (NFR-2 guard).
+	 * GUI RENDER -- single Sculpt-native window: instruction text drawn
+	 * via Tff_font+Text_painter above the QR matrix; both in the same
+	 * framebuffer so no separate menu_view is needed (FR-10, NFR-1).
 	 * ===================================================================== */
 	void _render(int modules)
 	{
-		int const s  = (int)_cfg.scale, q = (int)_cfg.quiet;
-		int const px = (modules + 2*q) * s;
+		static char const *const msg =
+		    "An error occurred - scan QR code to report";
 
-		if (px != _last_px) {
-			/* Destroy view before re-buffering to avoid stale mapping. */
+		int const s     = (int)_cfg.scale;
+		int const q     = (int)_cfg.quiet;
+		int const qr_px = (modules + 2*q) * s;
+
+		int const font_h = (int)_font.height();
+		int const pad    = 8;
+		int const msg_w  = (int)(
+		    _font.string_width(Genode::Utf8_ptr(msg)).value >> 8);
+		int const w = max(qr_px, msg_w + 2*pad);
+		int const h = pad + font_h + pad + qr_px;
+
+		if (qr_px != _last_px) {
 			_view.destruct();
-			_gui.buffer({ .area = Gui::Area(px, px), .alpha = false });
+			_gui.buffer({ .area = Gui::Area(w, h), .alpha = false });
 			if (_fb.constructed()) _fb.destruct();
 			_fb.construct(_env.rm(), _gui.framebuffer.dataspace());
-			_last_px = px;
+			_last_px = qr_px;
 		}
 
-		/* Top_level_view ctor creates and raises the view in one shot. */
 		if (!_view.constructed())
 			_view.construct(_gui,
-			    Gui::Rect(Gui::Point(0, 0), Gui::Area(px, px)));
+			    Gui::Rect(Gui::Point(0, 0), Gui::Area(w, h)));
 		else
 			_view->front();
 
-		Pixel_rgb888 *pixels = _fb->local_addr<Pixel_rgb888>();
-		Pixel_rgb888 const white(255,255,255), black(0,0,0);
-		for (int y = 0; y < px; y++)
-			for (int x = 0; x < px; x++) {
+		Pixel_rgb888 *const pixels = _fb->local_addr<Pixel_rgb888>();
+		Pixel_rgb888  const white(255, 255, 255);
+		Pixel_rgb888  const black(0,   0,   0  );
+
+		/* fill window white */
+		for (int i = 0; i < w * h; i++) pixels[i] = white;
+
+		/* instruction text, horizontally centered */
+		{
+			Genode::Surface<Pixel_rgb888> surface(pixels, Gui::Area(w, h));
+			Text_painter::paint(surface,
+			    Text_painter::Position((w - msg_w) / 2, pad),
+			    _font, Genode::Color::black(), msg);
+		}
+
+		/* QR matrix, centered horizontally, below the text */
+		int const qr_x0 = (w - qr_px) / 2;
+		int const qr_y0 = pad + font_h + pad;
+		for (int y = 0; y < qr_px; y++)
+			for (int x = 0; x < qr_px; x++) {
 				int const mx = x/s - q, my = y/s - q;
 				bool const dark = (mx>=0 && my>=0 && mx<modules && my<modules)
 				               && qrcodegen_getModule(_qr, mx, my);
-				pixels[y*px + x] = dark ? black : white;
+				if (dark)
+					pixels[(qr_y0 + y) * w + (qr_x0 + x)] = black;
 			}
 
-		_gui.framebuffer.refresh(0, 0, px, px);
-		_publish_dialog(true);
-	}
-
-	/* Publish instruction text as a "dialog" report consumed by menu_view (FR-10). */
-	void _publish_dialog(bool active)
-	{
-		if (!active) return;
-		_dialog_report.generate([&] (Xml_generator &xml) {
-			xml.node("vbox", [&] () {
-				xml.node("label", [&] () {
-					xml.attribute("text",
-					    "An error occurred. Scan this code so it can be "
-					    "forwarded to and resolved by the team.");
-				});
-			});
-		});
+		_gui.framebuffer.refresh(0, 0, w, h);
 	}
 };
 
