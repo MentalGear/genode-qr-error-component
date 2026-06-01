@@ -8,7 +8,10 @@
  * Revision 2 -- applies the expert-review fixes:
  *   #1  fb re-construct guarded (destruct before construct; re-buffer only on
  *       area change)
- *   #2  optional ROMs are Constructible + tolerated-absent (no ctor throw)
+ *   #2  optional build_info ROM is opened only on explicit config opt-in
+ *       (report_build_info). A denied session is terminal in Genode 26.05
+ *       (framework calls sleep_forever(), it does not throw), so a try/catch
+ *       cannot make a ROM optional -- see DEBUGGING_NOTES.md.
  *   #3  no bogus capacity pre-check; encoder decides, with graceful fallback
  *   #4  version cap is low + configurable (default 12), not 40
  *   #5  render gated on a real failure + debounced; skipped if unchanged
@@ -22,8 +25,8 @@
  *     instruction text rendered via Tff_font+Text_painter directly into the
  *     framebuffer (no separate menu_view needed). Raises without user input
  *     (NFR-1, FR-10).
- *   - No zlib: bundle is encoded raw; typical payload ~80 bytes, fits in
- *     version-10 QR (ECC-Q capacity 271 bytes) with room to spare.
+ *   - No zlib: bundle is encoded raw; typical payload ~50-80 bytes, well
+ *     within a version-10 QR (ECC-Q 8-bit byte capacity is 151 bytes).
  */
 
 #include <base/component.h>
@@ -119,7 +122,7 @@ struct Qr_diag::Main
 	Attached_rom_dataspace _pci_rom   { _env, "pci"         };
 	Attached_rom_dataspace _usb_rom   { _env, "usb_devices" };
 
-	/* ---- optional reports: tolerate an unresolved route (review #2) ---- */
+	/* ---- optional build_info ROM: opened only on config opt-in (#2) ---- */
 	Constructible<Attached_rom_dataspace> _ver_rom { };
 
 	Timer::Connection  _timer { _env };
@@ -136,18 +139,36 @@ struct Qr_diag::Main
 
 	/* scratch */
 	static constexpr Genode::size_t RAW_MAX = 512;   /* raw bundle; fits any v<=15 QR */
+	/* headroom kept free while packing the failure list so the trailing
+	 * fields (device lists, TAG_TRUNC, TAG_END) always fit afterwards */
+	static constexpr Genode::size_t FAIL_CAP_HEADROOM = 80;
 	unsigned char _raw[RAW_MAX];
 
 	static constexpr Genode::size_t QR_BUF = qrcodegen_BUFFER_LEN_FOR_VERSION(VERSION_CEIL);
 	unsigned char _qr [QR_BUF];
 	unsigned char _tmp[QR_BUF];
 
-	Signal_handler<Main> _state_handler { _env.ep(), *this, &Main::_handle_state };
-	Signal_handler<Main> _timer_handler { _env.ep(), *this, &Main::_render_now    };
+	Signal_handler<Main> _config_handler { _env.ep(), *this, &Main::_handle_config };
+	Signal_handler<Main> _state_handler  { _env.ep(), *this, &Main::_handle_state  };
+	Signal_handler<Main> _timer_handler  { _env.ep(), *this, &Main::_render_now    };
 
 	Main(Env &env) : _env(env)
 	{
 		log("qr_diag: started (Genode 26.05, Sculpt-native display)");
+
+		_config.sigh(_config_handler);
+		_handle_config();   /* load tunables and resolve build_info opt-in */
+
+		_state_rom.sigh(_state_handler);
+		_timer.sigh(_timer_handler);
+		_handle_state();    /* evaluate current state at startup */
+	}
+
+	/* Re-read tunables on config change and (de)activate the optional
+	 * build_info ROM accordingly. */
+	void _handle_config()
+	{
+		_config.update();
 		_load_config();
 
 		/*
@@ -161,15 +182,11 @@ struct Qr_diag::Main
 		 * explicit opt-in: an integrator that routes a build_info ROM sets
 		 * 'report_build_info="yes"' and thereby owns the dependency, exactly
 		 * as Sculpt provides build_info as a parent service to its runtime
-		 * children. Absent the opt-in we never open the session, so the QR
+		 * children. 'conditional' opens the session when opted in and drops
+		 * it when opted out; absent the opt-in we never open it, so the QR
 		 * is simply emitted without the version field.
 		 */
-		if (_cfg.report_build_info)
-			_ver_rom.construct(_env, "build_info");
-
-		_state_rom.sigh(_state_handler);
-		_timer.sigh(_timer_handler);
-		_handle_state();   /* evaluate current state at startup */
+		_ver_rom.conditional(_cfg.report_build_info, _env, "build_info");
 	}
 
 	void _load_config()
@@ -226,7 +243,11 @@ struct Qr_diag::Main
 		}
 
 		n_failures = _for_each_failure(_state_rom.node(), [&] (Failure const &f) {
-			if (p.len > RAW_MAX - 80) return;          /* cap to ~8-10 entries */
+			/* Stop packing once we near the buffer end, but flag the
+			 * truncation so the receiver knows entries were dropped -- the
+			 * explicit cap bypasses Packer::reserve, which would otherwise
+			 * set it. n_failures still reflects the true total for the log. */
+			if (p.len > RAW_MAX - FAIL_CAP_HEADROOM) { p.truncated = true; return; }
 			p.tag(TAG_FAIL);
 			p.str(f.name.string(), f.name.length()-1);
 			p.u16((Genode::uint16_t)f.code);
@@ -283,18 +304,17 @@ struct Qr_diag::Main
 		_state_rom.update(); _pci_rom.update(); _usb_rom.update();
 		if (_ver_rom.constructed()) _ver_rom->update();
 
-		unsigned n = 0;
-		_for_each_failure(_state_rom.node(), [&] (Failure const &) { n++; });
-		if (n == 0) return;                         /* healthy -> no QR */
-
-		/* cheap signature so a cascade of identical states renders once */
+		/* single pass: count failures and fold a cheap signature so a
+		 * cascade of identical states renders only once (#5) */
 		Genode::uint64_t sig = 0;
-		_for_each_failure(_state_rom.node(), [&] (Failure const &f) {
-			for (Genode::size_t i=0;i<f.name.length();i++)
+		unsigned const n = _for_each_failure(_state_rom.node(), [&] (Failure const &f) {
+			for (Genode::size_t i = 0; i < f.name.length(); i++)
 				sig = sig*131 + (unsigned char)f.name.string()[i];
 			sig = sig*131 + (Genode::uint64_t)f.code;
 		});
-		if (sig == _last_sig) return;
+
+		if (n == 0)           return;               /* healthy -> no QR */
+		if (sig == _last_sig) return;               /* unchanged -> skip */
 		_last_sig = sig;
 
 		_timer.trigger_once(_cfg.debounce_us);      /* settle, then _render_now */
