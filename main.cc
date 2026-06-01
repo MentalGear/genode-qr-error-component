@@ -107,6 +107,7 @@ struct Qr_diag::Main
 		unsigned       quiet       = 4;         /* quiet zone in modules */
 		Genode::uint64_t debounce_us = 750000;  /* settle a failure cascade */
 		qrcodegen_Ecc  ecc         = qrcodegen_Ecc_QUARTILE;
+		bool report_build_info = false;         /* opt-in: see build_info note */
 	} _cfg { };
 
 	/* Compile-time ceiling that sizes the qrcodegen buffers; runtime
@@ -148,8 +149,23 @@ struct Qr_diag::Main
 	{
 		log("qr_diag: started (Genode 26.05, Sculpt-native display)");
 		_load_config();
-		try { _ver_rom.construct(_env, "build_info"); }
-		catch (...) { /* optional -- absent is fine */ }
+
+		/*
+		 * build_info is an optional enrichment of the QR payload (a short
+		 * version string). It must NOT be opened speculatively: in Genode
+		 * 26.05 a denied session is terminal -- the framework logs an error
+		 * and calls sleep_forever(); it does not throw (see
+		 * base/src/lib/base/component.cc, Session_error::DENIED). A
+		 * try/catch around the construction is therefore dead code and
+		 * cannot make the ROM optional. We instead gate the session on an
+		 * explicit opt-in: an integrator that routes a build_info ROM sets
+		 * 'report_build_info="yes"' and thereby owns the dependency, exactly
+		 * as Sculpt provides build_info as a parent service to its runtime
+		 * children. Absent the opt-in we never open the session, so the QR
+		 * is simply emitted without the version field.
+		 */
+		if (_cfg.report_build_info)
+			_ver_rom.construct(_env, "build_info");
 
 		_state_rom.sigh(_state_handler);
 		_timer.sigh(_timer_handler);
@@ -165,6 +181,7 @@ struct Qr_diag::Main
 		_cfg.quiet       = c.attribute_value("quiet",      _cfg.quiet);
 		_cfg.debounce_us = c.attribute_value("debounce_ms",
 		                       (Genode::uint64_t)(_cfg.debounce_us/1000)) * 1000;
+		_cfg.report_build_info = c.attribute_value("report_build_info", false);
 		String<4> const e = c.attribute_value("ecc", String<4>("Q"));
 		if      (e == "L") _cfg.ecc = qrcodegen_Ecc_LOW;
 		else if (e == "M") _cfg.ecc = qrcodegen_Ecc_MEDIUM;

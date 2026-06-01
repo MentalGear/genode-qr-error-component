@@ -128,7 +128,15 @@ install_config {
 		</route>
 	</start>
 
-	<!-- CANNED diagnostic reports: healthy for 3s, then usb_hid "exits" -->
+	<!-- CANNED diagnostic reports: healthy for 3s, then usb_hid "exits".
+
+	     NB: every <rom> sequence MUST end with a <sleep>. dynamic_rom's
+	     _execute_steps_until_sleep() runs steps in a loop that wraps with
+	     'idx % num_sub_nodes' and only parks on a <sleep> (EXEC_BLOCK); a
+	     sequence of pure <inline> steps therefore re-emits forever, pinning
+	     dynamic_rom's entrypoint and starving every later ROM-session open
+	     (this was the original startup hang). The long sleeps below park the
+	     static ROMs after their single emission. -->
 	<start name="dynamic_rom" caps="200" ram="4M">
 		<provides> <service name="ROM"/> </provides>
 		<config verbose="no">
@@ -169,7 +177,8 @@ install_config {
 	</start>
 
 	<start name="qr_diag" caps="200" ram="8M">
-		<config version_cap="10" module_px="6" ecc="Q" debounce_ms="500">
+		<config version_cap="10" module_px="6" ecc="Q" debounce_ms="500"
+		        report_build_info="yes">
 		</config>
 		<route>
 			<service name="ROM" label="state">        <child name="dynamic_rom"/> </service>
