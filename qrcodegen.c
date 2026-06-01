@@ -174,10 +174,11 @@ bool qrcodegen_encodeSegments(const struct qrcodegen_Segment segs[], size_t len,
 			ecl = (enum qrcodegen_Ecc)i;
 	}
 
-	/* Assemble data codewords into tempBuffer */
+	/* Assemble data codewords into qrcode[] used as a plain bit buffer here.
+	 * Crucially this is SEPARATE from tempBuffer (= seg.data for encodeBinary),
+	 * so the original input bytes are not aliased or overwritten during packing. */
 	int dataCapacityBits = getNumDataCodewords(version, ecl) * 8;
-	memset(tempBuffer, 0,
-	       (size_t)qrcodegen_BUFFER_LEN_FOR_VERSION(version) * sizeof(tempBuffer[0]));
+	memset(qrcode, 0, (size_t)qrcodegen_BUFFER_LEN_FOR_VERSION(version));
 	int bitLen = 0;
 	for (size_t i = 0; i < len; i++) {
 		int modeVal;
@@ -186,9 +187,9 @@ bool qrcodegen_encodeSegments(const struct qrcodegen_Segment segs[], size_t len,
 			case qrcodegen_Mode_ALPHANUMERIC: modeVal = 0x2; break;
 			case qrcodegen_Mode_BYTE:         modeVal = 0x4; break;
 			case qrcodegen_Mode_KANJI:        modeVal = 0x8; break;
-			default:                          modeVal = 0x7; break; /* ECI */
+			default:                          modeVal = 0x7; break;
 		}
-		qrcodegen_appendBitsToBuffer((unsigned)modeVal, 4, tempBuffer, &bitLen);
+		qrcodegen_appendBitsToBuffer((unsigned)modeVal, 4, qrcode, &bitLen);
 		int ccbits;
 		switch (segs[i].mode) {
 			case qrcodegen_Mode_NUMERIC:
@@ -202,39 +203,30 @@ bool qrcodegen_encodeSegments(const struct qrcodegen_Segment segs[], size_t len,
 			default:
 				ccbits = 0; break;
 		}
-		qrcodegen_appendBitsToBuffer((unsigned)segs[i].numChars, ccbits, tempBuffer, &bitLen);
-		/* Copy segment bits */
-		for (int j = segs[i].bitLength - 1; j >= 0; j--, bitLen++)
+		qrcodegen_appendBitsToBuffer((unsigned)segs[i].numChars, ccbits, qrcode, &bitLen);
+		/* Read segment bits from seg.data (= tempBuffer/input), write into qrcode -- no alias. */
+		for (int j = 0; j < segs[i].bitLength; j++, bitLen++)
 			if (((segs[i].data[j >> 3] >> (7 - (j & 7))) & 1) != 0)
-				tempBuffer[bitLen >> 3] |= (uint8_t)(1 << (7 - (bitLen & 7)));
+				qrcode[bitLen >> 3] |= (uint8_t)(1 << (7 - (bitLen & 7)));
 	}
 	assert(bitLen <= dataCapacityBits);
 
-	/* Terminator bits */
+	/* Terminator + byte-align + padding */
 	int terminatorBits = dataCapacityBits - bitLen;
 	if (terminatorBits > 4) terminatorBits = 4;
-	qrcodegen_appendBitsToBuffer(0, terminatorBits, tempBuffer, &bitLen);
-	qrcodegen_appendBitsToBuffer(0, (8 - bitLen % 8) % 8, tempBuffer, &bitLen);
+	qrcodegen_appendBitsToBuffer(0, terminatorBits, qrcode, &bitLen);
+	qrcodegen_appendBitsToBuffer(0, (8 - bitLen % 8) % 8, qrcode, &bitLen);
 	assert(bitLen % 8 == 0);
-
-	/* Pad to capacity */
 	for (uint8_t padByte = 0xEC; bitLen < dataCapacityBits; padByte ^= 0xEC ^ 0x11)
-		qrcodegen_appendBitsToBuffer(padByte, 8, tempBuffer, &bitLen);
+		qrcodegen_appendBitsToBuffer(padByte, 8, qrcode, &bitLen);
 
-	/* Build QR Code:
-	 * 1. addEccAndInterleave writes interleaved codeword bytes into qrcode[0..rawCW-1].
-	 *    (qrcode[0] is temporarily repurposed as a plain byte array, not a module matrix.)
-	 * 2. Copy those bytes to tempBuffer[0..rawCW-1] so we can reinitialise qrcode as
-	 *    the module canvas.
-	 * 3. initializeFunctionModules blanks qrcode and sets qrcode[0] = version.
-	 * 4. drawCodewords reads from tempBuffer and fills qrcode's data module positions.
-	 */
-	{
-		int rawCW = getNumRawDataModules(version) / 8;
-		addEccAndInterleave(tempBuffer, version, ecl, qrcode);
-		memcpy(tempBuffer, qrcode, (size_t)rawCW);
-	}
+	/* ECC + interleave: reads the assembled codewords from qrcode[], writes
+	 * the fully interleaved payload into tempBuffer[].  No aliasing. */
+	addEccAndInterleave(qrcode, version, ecl, tempBuffer);
+
+	/* Re-initialise qrcode as the module canvas (zeroes it, sets qrcode[0]=version). */
 	initializeFunctionModules(version, qrcode);
+	/* Place interleaved codeword bits into data module positions. */
 	drawCodewords(tempBuffer, getNumRawDataModules(version) / 8, qrcode);
 	drawLightFunctionModules(qrcode, version);
 	/* Build the function-module occupancy map in tempBuffer so applyMask knows
