@@ -20,7 +20,9 @@
  *   out of or in connection with the Software or the use or other dealings in
  *   the Software.
  *
- * Version: v1.8.0
+ * Version: v1.8.0 (adapted from Nayuki's canonical C source)
+ * SHA-256 (qrcodegen.h): e5ba435e1fa260ff6087eeff50160375bb5d0edaefa847cc02d6fefba363f3a9
+ * SHA-256 (qrcodegen.c): 86b8f6fd3b23d198d520c00fb504310dbed082bdbfa470423a8e46bb86a661b3
  */
 
 #ifndef QRCODEGEN_H
