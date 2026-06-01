@@ -31,7 +31,7 @@
 #include <base/attached_dataspace.h>
 #include <base/signal.h>
 #include <base/log.h>
-#include <util/xml_node.h>
+#include <base/node.h>
 #include <util/reconstructible.h>
 #include <util/string.h>
 #include <gui_session/connection.h>
@@ -158,7 +158,7 @@ struct Qr_diag::Main
 
 	void _load_config()
 	{
-		Xml_node const c = _config.xml();
+		Node const c = _config.node();
 		_cfg.version_cap = min(c.attribute_value("version_cap", _cfg.version_cap),
 		                       (unsigned)VERSION_CEIL);
 		_cfg.scale       = c.attribute_value("module_px",  _cfg.scale);
@@ -176,10 +176,10 @@ struct Qr_diag::Main
 	struct Failure { String<64> name; long code; };
 
 	template <typename FN>
-	unsigned _for_each_failure(Xml_node const &state, FN const &fn)
+	unsigned _for_each_failure(Node const &state, FN const &fn)
 	{
 		unsigned n = 0;
-		state.for_each_sub_node("child", [&] (Xml_node const &child) {
+		state.for_each_sub_node("child", [&] (Node const &child) {
 			bool const stuck  = child.attribute_value("state", String<16>()) == "incomplete";
 			bool const exited = child.has_attribute("exited");
 			long const ev     = child.attribute_value("exited", 0L);
@@ -204,11 +204,11 @@ struct Qr_diag::Main
 		p.tag(TAG_UPTIME); p.u32((Genode::uint32_t)up_ms);
 
 		if (_ver_rom.constructed()) {
-			String<48> v = _ver_rom->xml().attribute_value("version", String<48>());
+			String<48> v = _ver_rom->node().attribute_value("version", String<48>());
 			if (v.length() > 1) { p.tag(TAG_BUILD); p.str(v.string(), v.length()-1); }
 		}
 
-		n_failures = _for_each_failure(_state_rom.xml(), [&] (Failure const &f) {
+		n_failures = _for_each_failure(_state_rom.node(), [&] (Failure const &f) {
 			if (p.len > RAW_MAX - 80) return;          /* cap to ~8-10 entries */
 			p.tag(TAG_FAIL);
 			p.str(f.name.string(), f.name.length()-1);
@@ -219,9 +219,9 @@ struct Qr_diag::Main
 			/* USB host controllers (PCI class 0x0C / subclass 0x03). The
 			 * platform report may expose this as separate class/subclass
 			 * attrs or a packed 24-bit class code -- handle both (#8). */
-			_pci_rom.xml().for_each_sub_node("device", [&] (Xml_node const &d) {
+			_pci_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 				bool usb = false;
-				d.for_each_sub_node("pci-config", [&] (Xml_node const &c) {
+				d.for_each_sub_node("pci-config", [&] (Node const &c) {
 					unsigned const cls  = c.attribute_value("class",    0U);
 					unsigned const sub  = c.attribute_value("subclass", 0U);
 					if (sub) { if (cls == 0x0c && sub == 0x03) usb = true; }
@@ -234,7 +234,7 @@ struct Qr_diag::Main
 				}
 			});
 
-			_usb_rom.xml().for_each_sub_node("device", [&] (Xml_node const &d) {
+			_usb_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 				if (!p.reserve(6)) return;
 				p.tag(TAG_USBDEV);
 				p.u16((Genode::uint16_t)d.attribute_value("vendor_id",  0U));
@@ -267,12 +267,12 @@ struct Qr_diag::Main
 		if (_ver_rom.constructed()) _ver_rom->update();
 
 		unsigned n = 0;
-		_for_each_failure(_state_rom.xml(), [&] (Failure const &) { n++; });
+		_for_each_failure(_state_rom.node(), [&] (Failure const &) { n++; });
 		if (n == 0) return;                         /* healthy -> no QR */
 
 		/* cheap signature so a cascade of identical states renders once */
 		Genode::uint64_t sig = 0;
-		_for_each_failure(_state_rom.xml(), [&] (Failure const &f) {
+		_for_each_failure(_state_rom.node(), [&] (Failure const &f) {
 			for (Genode::size_t i=0;i<f.name.length();i++)
 				sig = sig*131 + (unsigned char)f.name.string()[i];
 			sig = sig*131 + (Genode::uint64_t)f.code;
