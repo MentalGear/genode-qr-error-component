@@ -38,8 +38,11 @@
 #include <os/pixel_rgb888.h>
 #include <os/reporter.h>
 
-/* libports */
+/* libports -- suppress libc sys/types.h dev_t narrowing in zconf.h */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
 #include <zlib.h>
+#pragma GCC diagnostic pop
 
 /* vendor Nayuki's qrcodegen.{h,c} (MIT) next to this file; pin its version. */
 extern "C" {
@@ -87,7 +90,7 @@ struct Packer
 		return true;
 	}
 	void u8 (unsigned char v)     { if (reserve(1)) buf[len++] = v; }
-	void u16(Genode::uint16_t v)  { if (reserve(2)) { buf[len++]=v&0xff; buf[len++]=v>>8; } }
+	void u16(Genode::uint16_t v)  { if (reserve(2)) { buf[len++]=(uint8_t)(v&0xff); buf[len++]=(uint8_t)(v>>8); } }
 	void u32(Genode::uint32_t v)  { if (reserve(4)) { for (int i=0;i<4;i++) buf[len++]=(v>>(8*i))&0xff; } }
 
 	/* length-prefixed string; never desyncs -- reserves the whole field
@@ -133,8 +136,7 @@ struct Qr_diag::Main
 	Gui::Connection      _gui           { _env, "qr_diag" };
 	Expanding_reporter   _dialog_report { _env, "dialog", "dialog" };
 
-	Gui::View_handle _view       { };    /* default-constructed = invalid */
-	bool             _view_valid { false };
+	Constructible<Gui::Top_level_view> _view { };
 
 	Constructible<Attached_dataspace> _fb { };
 	int _last_px = 0;                            /* re-buffer only on change */
@@ -237,16 +239,16 @@ struct Qr_diag::Main
 				});
 				if (usb && p.reserve(5)) {
 					p.tag(TAG_PCI_USB);
-					p.u16(d.attribute_value("vendor_id", 0U));
-					p.u16(d.attribute_value("device_id", 0U));
+					p.u16((Genode::uint16_t)d.attribute_value("vendor_id", 0U));
+					p.u16((Genode::uint16_t)d.attribute_value("device_id", 0U));
 				}
 			});
 
 			_usb_rom.xml().for_each_sub_node("device", [&] (Xml_node const &d) {
 				if (!p.reserve(6)) return;
 				p.tag(TAG_USBDEV);
-				p.u16(d.attribute_value("vendor_id",  0U));
-				p.u16(d.attribute_value("product_id", 0U));
+				p.u16((Genode::uint16_t)d.attribute_value("vendor_id",  0U));
+				p.u16((Genode::uint16_t)d.attribute_value("product_id", 0U));
 				p.u8 ((unsigned char)d.attribute_value("class", 0U));
 			});
 		}
@@ -345,29 +347,20 @@ struct Qr_diag::Main
 		int const px = (modules + 2*q) * s;
 
 		if (px != _last_px) {
-			/* Destroy existing view before re-buffering (prevents stale handle). */
-			if (_view_valid) {
-				_gui.destroy_view(_view);
-				_view_valid = false;
-			}
+			/* Destroy view before re-buffering to avoid stale mapping. */
+			_view.destruct();
 			_gui.buffer({ .area = Gui::Area(px, px), .alpha = false });
-			if (_fb.constructed()) _fb.destruct();          /* #1 */
+			if (_fb.constructed()) _fb.destruct();
 			_fb.construct(_env.rm(), _gui.framebuffer.dataspace());
 			_last_px = px;
 		}
 
-		/* Create a WM-managed top-level view on first render or after re-buffer. */
-		if (!_view_valid) {
-			_view = _gui.create_view();
-			_view_valid = true;
-		}
-
-		/* Position view to cover the entire buffer and raise it to front. */
-		using Cmd = Gui::Session::Command;
-		_gui.enqueue<Cmd::Geometry>(_view,
-		    Gui::Rect(Gui::Point(0, 0), Gui::Area(px, px)));
-		_gui.enqueue<Cmd::To_front>(_view, Gui::View_handle());
-		_gui.execute();
+		/* Top_level_view ctor creates and raises the view in one shot. */
+		if (!_view.constructed())
+			_view.construct(_gui,
+			    Gui::Rect(Gui::Point(0, 0), Gui::Area(px, px)));
+		else
+			_view->front();
 
 		Pixel_rgb888 *pixels = _fb->local_addr<Pixel_rgb888>();
 		Pixel_rgb888 const white(255,255,255), black(0,0,0);
