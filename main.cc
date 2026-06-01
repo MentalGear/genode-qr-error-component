@@ -18,9 +18,11 @@
  *   #10 DEF_MAX > RAW_MAX
  *   + config-driven tunables; multi-failure capture; human-readable log line
  *
- * Still a sketch in one place: the GUI view-command boilerplate in _render()
- * is release-sensitive -- copy the exact sequence from
- * repos/os/src/app/pointer/main.cc for your release.
+ * M1 additions:
+ *   - Gui view management (create_view / Geometry / To_front) so the window
+ *     auto-raises without user input (NFR-1).
+ *   - Report::Connection "dialog" publishes instruction text; menu_view in the
+ *     run file renders it using Sculpt fonts (FR-10).
  */
 
 #include <base/component.h>
@@ -34,6 +36,7 @@
 #include <gui_session/connection.h>
 #include <timer_session/connection.h>
 #include <os/pixel_rgb888.h>
+#include <os/reporter.h>
 
 /* libports */
 #include <zlib.h>
@@ -126,8 +129,12 @@ struct Qr_diag::Main
 	/* ---- optional reports: tolerate an unresolved route (review #2) ---- */
 	Constructible<Attached_rom_dataspace> _ver_rom { };
 
-	Timer::Connection _timer { _env };
-	Gui::Connection   _gui   { _env, "qr_diag" };
+	Timer::Connection    _timer         { _env };
+	Gui::Connection      _gui           { _env, "qr_diag" };
+	Expanding_reporter   _dialog_report { _env, "dialog", "dialog" };
+
+	Gui::View_handle _view       { };    /* default-constructed = invalid */
+	bool             _view_valid { false };
 
 	Constructible<Attached_dataspace> _fb { };
 	int _last_px = 0;                            /* re-buffer only on change */
@@ -320,18 +327,17 @@ struct Qr_diag::Main
 
 		_render(qrcodegen_getSize(_qr));
 
-		/* human-readable companion to the opaque code (review #9 privacy):
-		 * at minimum, emit it to the log; on-screen glyph text is a TODO. */
+		/* Instruction text (FR-10) rendered via menu_view reading the
+		 * "dialog" report published by _publish_dialog() inside _render(). */
 		log("diag QR ready: failures=", n, " raw=", raw_len,
 		    " deflated=", def_len, " modules=", qrcodegen_getSize(_qr),
 		    " (fmt v", (int)FORMAT_VER, " dict v", (int)DICT_VER, ")");
 	}
 
 	/* =====================================================================
-	 * GUI RENDER -- release-sensitive boilerplate. Copy the exact
-	 * buffer/view command sequence from repos/os/src/app/pointer/main.cc.
-	 * Fixed here: re-buffer + reconstruct the dataspace ONLY when the pixel
-	 * area changes, with a destruct guard (review #1).
+	 * GUI RENDER -- Sculpt/wm-aware: view is created once and raised via
+	 * the command queue; the framebuffer dataspace is re-mapped only when
+	 * the pixel area changes (NFR-2 guard).
 	 * ===================================================================== */
 	void _render(int modules)
 	{
@@ -339,11 +345,29 @@ struct Qr_diag::Main
 		int const px = (modules + 2*q) * s;
 
 		if (px != _last_px) {
+			/* Destroy existing view before re-buffering (prevents stale handle). */
+			if (_view_valid) {
+				_gui.destroy_view(_view);
+				_view_valid = false;
+			}
 			_gui.buffer({ .area = Gui::Area(px, px), .alpha = false });
 			if (_fb.constructed()) _fb.destruct();          /* #1 */
 			_fb.construct(_env.rm(), _gui.framebuffer.dataspace());
 			_last_px = px;
 		}
+
+		/* Create a WM-managed top-level view on first render or after re-buffer. */
+		if (!_view_valid) {
+			_view = _gui.create_view();
+			_view_valid = true;
+		}
+
+		/* Position view to cover the entire buffer and raise it to front. */
+		using Cmd = Gui::Session::Command;
+		_gui.enqueue<Cmd::Geometry>(_view,
+		    Gui::Rect(Gui::Point(0, 0), Gui::Area(px, px)));
+		_gui.enqueue<Cmd::To_front>(_view, Gui::View_handle());
+		_gui.execute();
 
 		Pixel_rgb888 *pixels = _fb->local_addr<Pixel_rgb888>();
 		Pixel_rgb888 const white(255,255,255), black(0,0,0);
@@ -355,9 +379,23 @@ struct Qr_diag::Main
 				pixels[y*px + x] = dark ? black : white;
 			}
 
-		/* place/raise a top-level view covering the buffer, then flush.
-		 * (Use your release's view-command sequence here.) */
 		_gui.framebuffer.refresh(0, 0, px, px);
+		_publish_dialog(true);
+	}
+
+	/* Publish instruction text as a "dialog" report consumed by menu_view (FR-10). */
+	void _publish_dialog(bool active)
+	{
+		if (!active) return;
+		_dialog_report.generate([&] (Xml_generator &xml) {
+			xml.node("vbox", [&] () {
+				xml.node("label", [&] () {
+					xml.attribute("text",
+					    "An error occurred. Scan this code so it can be "
+					    "forwarded to and resolved by the team.");
+				});
+			});
+		});
 	}
 };
 
