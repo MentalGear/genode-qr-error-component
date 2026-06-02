@@ -169,8 +169,8 @@ struct Qr_diag::Main
 	 * qrcodegen_encodeText can stage it in _tmp. */
 	static constexpr Genode::size_t URL_MAX = QR_BUF - 1;
 	char _url[URL_MAX + 1];
-	struct Lines { static constexpr unsigned MAX = 8; String<64> l[MAX]; unsigned n = 0;
-	               void add(String<64> const &s) { if (n < MAX) l[n++] = s; } };
+	struct Lines { static constexpr unsigned MAX = 16; String<80> l[MAX]; unsigned n = 0;
+	               void add(String<80> const &s) { if (n < MAX) l[n++] = s; } };
 
 	Signal_handler<Main> _config_handler { _env.ep(), *this, &Main::_handle_config };
 	Signal_handler<Main> _state_handler  { _env.ep(), *this, &Main::_handle_state  };
@@ -361,12 +361,12 @@ struct Qr_diag::Main
 		L.add("qr_diag diagnostic report");
 		if (_ver_rom.constructed()) {
 			String<48> const v = _ver_rom->node().attribute_value("version", String<48>());
-			if (v.length() > 1) L.add(String<64>("build: ", v));
+			if (v.length() > 1) L.add(String<80>("build: ", v));
 		}
 		Genode::uint64_t const up = _timer.curr_time().trunc_to_plain_ms().value;
-		L.add(String<64>("uptime: ", up, " ms"));
+		L.add(String<80>("uptime: ", up, " ms"));
 		_for_each_failure(_state_rom.node(), [&] (Failure const &f) {
-			L.add(String<64>("FAIL ", f.name, " (exit ", f.code, ")")); });
+			L.add(String<80>("FAIL ", f.name, " (exit ", f.code, ")")); });
 		_pci_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 			bool usb = false;
 			unsigned vid = 0, did = 0;
@@ -379,15 +379,26 @@ struct Qr_diag::Main
 					vid = c.attribute_value("vendor_id", 0U);
 					did = c.attribute_value("device_id", 0U);
 				} });
-			if (usb) L.add(String<64>("pci-usb ", Hex(vid), ":", Hex(did))); });
+			if (usb) L.add(String<80>("pci-usb ", Hex(vid), ":", Hex(did))); });
 		_usb_rom.node().for_each_sub_node("device", [&] (Node const &d) {
-			L.add(String<64>("usb ", Hex(d.attribute_value("vendor_id", 0U)),
+			L.add(String<80>("usb ", Hex(d.attribute_value("vendor_id", 0U)),
 			                 ":", Hex(d.attribute_value("product_id", 0U)),
 			                 " cls ", Hex(d.attribute_value("class", 0U)))); });
 
 		if (_log_rom.constructed()) {
-			String<256> const log = _log_rom->xml().decoded_content<String<256>>();
-			if (log.length() > 1) L.add(String<64>("log: ", log));
+			String<512> const log = _log_rom->xml().decoded_content<String<512>>();
+			char const *p = log.string();
+			bool first = true;
+			while (*p && L.n < Lines::MAX) {
+				char const *end = p;
+				while (*end && *end != '\n') ++end;
+				size_t const n = (size_t)(end - p);
+				if (n > 0) {
+					if (first) { L.add(String<80>("log> ", Genode::Cstring(p, n))); first = false; }
+					else         L.add(String<80>("  | ", Genode::Cstring(p, n)));
+				}
+				p = (*end == '\n') ? end + 1 : end;
+			}
 		}
 	}
 

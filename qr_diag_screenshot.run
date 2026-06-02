@@ -68,7 +68,7 @@ install_config {
 
 	<start name="dynamic_rom" caps="200" ram="4M">
 		<provides> <service name="ROM"/> </provides>
-		<config verbose="no">
+		<config verbose="yes">
 			<rom name="state">
 				<inline> <state>
 					<child name="usb_hid" binary="usb_hid" exited="1"/>
@@ -103,7 +103,7 @@ install_config {
 		        mailto_to="support@example.com"
 		        version_cap="25"
 		        ecc="L"
-		        debounce_ms="200"
+		        debounce_ms="500"
 		        report_log="yes"/>
 		<route>
 			<service name="ROM" label="state">       <child name="dynamic_rom"/> </service>
