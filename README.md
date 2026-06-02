@@ -96,7 +96,32 @@ tool/autopilot -t x86_64-pc-hw \
   -r qr_diag_ac1 -r qr_diag_ac4 -r qr_diag_ac5 -r qr_diag_ac6
 ```
 
-## Full Sculpt OS image with qr_diag
+## CI pipelines
+
+| Pipeline | Trigger | What it builds | Artifact |
+|---|---|---|---|
+| **build-and-test** | Every push to `main` / `claude/**`, every PR | Compile + 4 AC tests + standalone demo ISO | `qr_diag_demo-iso` (30 days) |
+| **sculpt-image** | Manual only (`workflow_dispatch`) | Full Sculpt 26 OS ISO with `qr_diag` auto-loaded | `sculpt-qr-iso` (30 days) |
+
+### Triggering the standalone demo ISO (automatic)
+
+Every push to `main` or a `claude/**` branch runs **build-and-test** automatically.
+After it finishes:
+
+1. Go to **Actions → Build and test qr_diag → latest run**.
+2. Scroll to **Artifacts** at the bottom.
+3. Download **qr_diag_demo-iso**.
+
+### Triggering the full Sculpt OS image (manual)
+
+The Sculpt image build is intentionally not run on every push (it downloads
+~300 MB of depot packages and takes ~60–90 min).
+
+1. Go to **Actions → Build and test qr_diag**.
+2. Click **Run workflow** (top-right of the workflow list).
+3. Set **Build Sculpt OS image** to **true**.
+4. Click **Run workflow**.
+5. Once finished, download **sculpt-qr-iso** from the Artifacts section.
 
 `run/sculpt_qr.run` builds a real **Sculpt 26.05** system image for x86-64 PC
 with `qr_diag` permanently embedded and auto-started. No keyboard, pointer,
