@@ -120,6 +120,6 @@ install_config {
 
 build_boot_image [build_artifacts]
 
-append qemu_args " -m 512 -machine q35 -serial stdio "
+append qemu_args " -m 512 -serial stdio "
 
 run_genode_until {diag QR ready.*\n} 30

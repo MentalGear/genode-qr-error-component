@@ -1,0 +1,211 @@
+# qr_diag — Sculpt Offline Diagnostic QR
+
+`qr_diag` is a Genode 26.05 component that displays a QR code on screen when
+a runtime child fails. A user photographs it with a phone to submit diagnostic
+data — no keyboard, pointer, or network required on the failing machine.
+
+It reads only reports that Sculpt already publishes (init state, PCI topology,
+USB devices, log tail), packs them into a compact binary bundle, and renders
+the QR via a direct `Gui::Connection` (no menu_view, no zlib).
+
+## Repository layout
+
+```
+src/
+  app/qr_diag/          qr_diag component source (→ app/qr_diag in any Genode repo)
+    main.cc             component logic: signal handling, packing, QR render
+    target.mk           build rules; LIBS = base only (no libc)
+    qrcodegen.{c,h}     Nayuki's MIT-licensed QR encoder (vendored, pinned)
+    default.tff         bitmap font linked as a binary blob
+    assert.h / stdlib.h / string.h   libc-stub headers for qrcodegen.c
+  server/log_buf/       companion LOG server; buffers recent output as a Report/ROM
+    main.cc
+    target.mk
+run/
+  qr_diag.run           interactive demo (run_genode_until forever)
+  qr_diag_screenshot.run  mailto mode + log_buf; good for visual screenshots
+  qr_diag_hw.run        hardware ISO: real ACPI → pci_decode → qr_diag
+  qr_diag_ac1.run       AC-1: healthy state → no QR rendered
+  qr_diag_ac4.run       AC-4: version_cap=1 → graceful warning, no crash
+  qr_diag_ac5.run       AC-5: 10 inject/recover cycles → all render correctly
+  qr_diag_ac6.run       AC-6: log_buf feeds log tail into QR (fmt v3)
+DEBUGGING_NOTES.md      Root causes found during 26.05 bring-up + reusable idioms
+PRD.md                  Full product requirements and wire-format specification
+build.Dockerfile        Reproduces the CI build environment
+```
+
+## Prerequisites
+
+| Requirement | Version |
+|---|---|
+| Genode sources | 26.05 (`git clone --branch 26.05 https://codeberg.org/genodelabs/genode.git`) |
+| Genode toolchain | 25.05 (download from `https://genode.org/files/toolchain-25.05.tar.xz`, extract to `/usr/local`) |
+| QEMU | 8.x (`qemu-system-x86_64`) |
+| Build host | Linux x86\_64 |
+
+The component targets `KERNEL=hw BOARD=pc` (base-hw on x86\_64 PC). The
+toolchain and Genode sources are the only non-distro dependencies; everything
+else is in-tree.
+
+## Install into a Genode world repo
+
+```sh
+# clone this repo next to a checked-out Genode 26.05 tree
+git clone <this-repo> qr_diag
+
+cp -r qr_diag/src/app    ~/genode/repos/world/
+cp -r qr_diag/src/server ~/genode/repos/world/
+cp    qr_diag/run/*.run  ~/genode/repos/world/run/
+```
+
+Then enable `repos/world` in your build config (if not already):
+
+```
+# build/x86_64/etc/build.conf
+REPOSITORIES += $(GENODE_DIR)/repos/world
+```
+
+## Build
+
+```sh
+# compile only (fastest feedback on API breakage)
+make -C build/x86_64 app/qr_diag server/log_buf KERNEL=hw BOARD=pc
+```
+
+## Run the acceptance tests
+
+Each AC script boots under QEMU and exits 0 on the expected log line,
+non-zero on timeout — compatible with `tool/autopilot`.
+
+```sh
+make -C build/x86_64 run/qr_diag_ac1 KERNEL=hw BOARD=pc   # healthy → no QR
+make -C build/x86_64 run/qr_diag_ac4 KERNEL=hw BOARD=pc   # version_cap=1 → graceful warning
+make -C build/x86_64 run/qr_diag_ac5 KERNEL=hw BOARD=pc   # 10 inject/recover cycles
+make -C build/x86_64 run/qr_diag_ac6 KERNEL=hw BOARD=pc   # log_buf → log tail in QR
+```
+
+Run all four via autopilot:
+
+```sh
+tool/autopilot -t x86_64-pc-hw \
+  -r qr_diag_ac1 -r qr_diag_ac4 -r qr_diag_ac5 -r qr_diag_ac6
+```
+
+## Build a QEMU test image
+
+`qr_diag_screenshot.run` boots with canned failures (two child crashes + a USB
+device + log output) using mailto mode so the QR decodes to a pre-filled mail
+draft. It exits as soon as `diag QR ready` appears in the serial log.
+
+```sh
+# run directly under QEMU (opens a display window)
+make -C build/x86_64 run/qr_diag_screenshot KERNEL=hw BOARD=pc
+
+# or build the ISO and boot it yourself
+make -C build/x86_64 run/qr_diag_screenshot KERNEL=hw BOARD=pc \
+     RUN_OPT="--include boot_dir/hw --include image/iso"
+# ISO lands at build/x86_64/var/run/qr_diag_screenshot.iso
+qemu-system-x86_64 -m 512 -cdrom build/x86_64/var/run/qr_diag_screenshot.iso \
+  -serial stdio -no-reboot
+```
+
+For the hardware-topology test (real ACPI + pci_decode enumeration):
+
+```sh
+make -C build/x86_64 run/qr_diag_hw KERNEL=hw BOARD=pc \
+     RUN_OPT="--include boot_dir/hw --include image/iso"
+# burn build/x86_64/var/run/qr_diag_hw.iso to a USB stick or boot via IPMI
+```
+
+## Integrate into Sculpt OS
+
+Sculpt exposes its existing reports as parent services. Wire `qr_diag` into
+the runtime by placing it in your Sculpt runtime config alongside the
+subsystems it monitors:
+
+```xml
+<start name="qr_diag" caps="200" ram="8M">
+  <config version_cap="12" ecc="Q" debounce_ms="750"
+          report_log="yes"/>
+  <route>
+    <!-- state, pci, usb_devices are already published by Sculpt's init -->
+    <service name="ROM" label="state">
+      <child name="report_rom"/> </service>
+    <service name="ROM" label="pci">
+      <child name="report_rom"/> </service>
+    <service name="ROM" label="usb_devices">
+      <child name="report_rom"/> </service>
+    <!-- optional: log tail from log_buf companion server -->
+    <service name="ROM" label="log">
+      <child name="report_rom"/> </service>
+    <service name="Gui">   <child name="wm"/>    </service>
+    <service name="Timer"> <child name="timer"/> </service>
+    <any-service> <parent/> <any-child/> </any-service>
+  </route>
+</start>
+```
+
+`qr_diag` raises a window automatically when a child exits non-zero or enters
+`state="incomplete"`. It requires no user interaction on the failing machine.
+
+### mailto mode (recommended for field deployment)
+
+Set `encode_mode="mailto"` and `mailto_to="your@support.addr"` to encode the
+diagnostic bundle as a `mailto:` URL. Scanning with an iOS or Android camera
+opens the pre-filled mail draft directly. Needs `version_cap="25" ecc="L"` to
+fit the longer URL payload.
+
+```xml
+<config encode_mode="mailto" mailto_to="support@example.com"
+        version_cap="25" ecc="L" debounce_ms="500"
+        report_log="yes"/>
+```
+
+### log_buf companion server
+
+`log_buf` provides a LOG session that buffers the last 4 KB of output and
+publishes it as a `<log>` Report/ROM. Route children whose log you want
+included in the QR through it:
+
+```xml
+<start name="log_buf" caps="200" ram="4M">
+  <provides> <service name="LOG"/> </provides>
+  <route>
+    <service name="Report"> <child name="report_rom"/> </service>
+    <any-service> <parent/> <any-child/> </any-service>
+  </route>
+</start>
+```
+
+Then route the relevant child's LOG to `log_buf` and add the report_rom
+policy `label="qr_diag -> log" report="log_buf -> log"`.
+
+## Config reference
+
+| Attribute | Default | Description |
+|---|---|---|
+| `version_cap` | `12` | Maximum QR version (1–25). Higher = larger symbol. `12` fits a screen scan at scale 6. |
+| `ecc` | `Q` | Error correction: `L` / `M` / `Q` / `H`. `Q` is the standard choice; use `L` for mailto mode. |
+| `module_px` | `6` | Pixels per QR module. |
+| `quiet` | `4` | Quiet-zone width in modules (spec minimum is 4). |
+| `debounce_ms` | `750` | Wait after first failure signal before rendering, to let a cascade settle. |
+| `encode_mode` | `binary` | `binary` (compact wire format) or `mailto` (URL that opens mail app). |
+| `mailto_to` | _(empty)_ | Recipient address for mailto mode. iOS Camera requires this to open Mail. |
+| `report_log` | `no` | Opt in to opening the `log` ROM from log_buf. Session is never opened unless set. |
+| `report_build_info` | `no` | Opt in to reading a `build_info` ROM for the build version field. |
+
+## Wire format (binary mode, fmt v3)
+
+```
+[magic=0x51] [version=0x03]
+[TAG_UPTIME=0x02] [u32 uptime_ms]
+[TAG_BUILD=0x01] [u8 len] [bytes]   (if report_build_info + routed)
+[TAG_FAIL=0x03]  [u8 len] [name] [u16 exit_code]  (one per failed child)
+[TAG_PCI_USB=0x04] [u16 vendor_id] [u16 device_id]  (USB host controllers)
+[TAG_USBDEV=0x05] [u16 vendor_id] [u16 product_id] [u8 class]
+[TAG_LOG=0x06]   [u8 len] [bytes]   (log tail, ≤255 bytes)
+[TAG_TRUNC=0xfe]   (present if bundle was truncated to fit)
+[TAG_END=0xff]
+```
+
+All multi-byte integers are little-endian.

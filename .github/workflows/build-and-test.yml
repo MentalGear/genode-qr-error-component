@@ -71,22 +71,11 @@ jobs:
       # ------------------------------------------------------------------ #
       - name: Install component sources
         run: |
-          mkdir -p ~/genode/repos/world/src/app/qr_diag
-          cp main.cc qrcodegen.c qrcodegen.h target.mk \
-            ~/genode/repos/world/src/app/qr_diag/
-
-          mkdir -p ~/genode/repos/world/src/server/log_buf
-          cp log_buf/main.cc log_buf/target.mk \
-            ~/genode/repos/world/src/server/log_buf/
+          cp -r src/app    ~/genode/repos/world/
+          cp -r src/server ~/genode/repos/world/
 
           mkdir -p ~/genode/repos/world/run
-          cp qr_diag.run \
-             qr_diag_ac1.run \
-             qr_diag_ac4.run \
-             qr_diag_ac5.run \
-             qr_diag_ac6.run \
-             qr_diag_hw.run \
-             ~/genode/repos/world/run/
+          cp run/*.run ~/genode/repos/world/run/
 
       # ------------------------------------------------------------------ #
       # 5. Build directory + repos                                          #
