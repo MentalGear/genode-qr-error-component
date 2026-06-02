@@ -494,7 +494,6 @@ struct Qr_diag::Main
 				        " QR -- raise version_cap or lower ecc");
 				return;
 			}
-			_build_summary(header);             /* show the same text on screen */
 			raw_len = _mailto_len;              /* _url was overwritten by encodeBinary */
 		} else {
 			raw_len = _pack(false, n);
@@ -509,8 +508,10 @@ struct Qr_diag::Main
 				        " QR even when minimal -- increase version_cap");
 				return;
 			}
-			header.add("An error occurred - scan QR code to report");
 		}
+		header.add("Error Occurred");
+		header.add("Please scan this QR Code with your mobile phone");
+		header.add("to submit the error so we can fix it.");
 
 		_render(qrcodegen_getSize(_qr), header);
 
@@ -539,15 +540,17 @@ struct Qr_diag::Main
 			text_w = max(text_w, _text_w(header.l[i].string()));
 		int const text_h = pad + (int)header.n * font_h + pad;
 
-		/* pick scale: use configured value but shrink to fit the screen,
-		 * with a floor of 1 px/module so it always renders something */
+		/* pick scale: cap window at 80% of each screen dimension, then
+		 * shrink scale to fit; floor of 1 px/module so it always renders */
 		int s = (int)_cfg.scale;
 		int origin_x = 0, origin_y = 0;
 		_gui.with_info_node([&](Genode::Xml_node const &info) {
 			int const sw = (int)info.attribute_value("width",  0U);
 			int const sh = (int)info.attribute_value("height", 0U);
 			if (sw <= 0 || sh <= 0) return;
-			int const max_s = min(sw, sh - text_h) / (modules + 2*q);
+			int const avail_w = sw * 4 / 5;          /* 80% of screen width  */
+			int const avail_h = sh * 4 / 5 - text_h; /* 80% of screen height, minus header */
+			int const max_s = min(avail_w, avail_h) / (modules + 2*q);
 			if (max_s >= 1 && max_s < s) s = max_s;
 			/* centre after scale is known */
 			int const qw = max((modules + 2*q) * s, text_w + 2*pad);
