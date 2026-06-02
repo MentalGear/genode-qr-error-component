@@ -529,18 +529,35 @@ struct Qr_diag::Main
 
 	void _render(int modules, Lines const &header)
 	{
-		int const s     = (int)_cfg.scale;
-		int const q     = (int)_cfg.quiet;
-		int const qr_px = (modules + 2*q) * s;
-
+		int const q      = (int)_cfg.quiet;
 		int const font_h = (int)_font.height();
 		int const pad    = 8;
 
-		/* width must fit the QR and the widest header line */
+		/* text dimensions are scale-independent */
 		int text_w = 0;
 		for (unsigned i = 0; i < header.n; i++)
 			text_w = max(text_w, _text_w(header.l[i].string()));
 		int const text_h = pad + (int)header.n * font_h + pad;
+
+		/* pick scale: use configured value but shrink to fit the screen,
+		 * with a floor of 1 px/module so it always renders something */
+		int s = (int)_cfg.scale;
+		int origin_x = 0, origin_y = 0;
+		_gui.with_info_node([&](Genode::Xml_node const &info) {
+			int const sw = (int)info.attribute_value("width",  0U);
+			int const sh = (int)info.attribute_value("height", 0U);
+			if (sw <= 0 || sh <= 0) return;
+			int const max_s = min(sw, sh - text_h) / (modules + 2*q);
+			if (max_s >= 1 && max_s < s) s = max_s;
+			/* centre after scale is known */
+			int const qw = max((modules + 2*q) * s, text_w + 2*pad);
+			int const qh = text_h + (modules + 2*q) * s;
+			if (sw > qw) origin_x = (sw - qw) / 2;
+			if (sh > qh) origin_y = (sh - qh) / 2;
+		});
+		s = max(s, 1);
+
+		int const qr_px = (modules + 2*q) * s;
 		int const w = max(qr_px, text_w + 2*pad);
 		int const h = text_h + qr_px;
 
@@ -552,18 +569,9 @@ struct Qr_diag::Main
 			_last_px = qr_px;
 		}
 
-		if (!_view.constructed()) {
-			/* center on screen; fall back to top-left if info unavailable */
-			Gui::Point origin { 0, 0 };
-			_gui.with_info_node([&](Genode::Xml_node const &info) {
-				int const sw = (int)info.attribute_value("width",  0U);
-				int const sh = (int)info.attribute_value("height", 0U);
-				if (sw > w && sh > h)
-					origin = Gui::Point((sw - w) / 2, (sh - h) / 2);
-			});
+		if (!_view.constructed())
 			_view.construct(_gui,
-			    Gui::Rect(origin, Gui::Area(w, h)));
-		}
+			    Gui::Rect(Gui::Point(origin_x, origin_y), Gui::Area(w, h)));
 		else
 			_view->front();
 
