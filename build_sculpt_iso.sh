@@ -169,12 +169,36 @@ grep -q 'repos/world' "${BUILD_DIR}/etc/build.conf" || \
 # =============================================================================
 echo ""
 echo "==> Building Sculpt OS image with qr_diag..."
-echo "    First run: ~60 min (fetches ~300 MB depot packages)"
+echo "    First run: ~60 min (fetches ~300 MB depot packages + builds kernel)"
 echo "    Subsequent runs: ~15 min (depot cached)"
 echo ""
 
+# Create depot archives that cannot be downloaded from depot.genode.org.
+# - pkg/* archives: fast (just recipe metadata files)
+# - bin/x86_64/base-hw-pc: compiles the hw kernel (~15 min, once)
+echo "==> Creating required depot archives (base-hw-pc must be built from source)..."
+if [[ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]]; then
+    XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
+else
+    XPREFIX=/usr/local/genode/bin/genode-x86-
+fi
+(cd "${GENODE_DIR}" && ./tool/depot/create \
+    genodelabs/pkg/x86_64/acpica \
+    genodelabs/pkg/x86_64/black_hole \
+    genodelabs/pkg/x86_64/bsd_audio \
+    genodelabs/pkg/x86_64/dbg_download \
+    genodelabs/pkg/x86_64/pc_i2c_hid \
+    genodelabs/pkg/x86_64/recall_fs \
+    genodelabs/pkg/x86_64/record_play_mixer \
+    genodelabs/pkg/x86_64/sculpt \
+    genodelabs/pkg/x86_64/sculpt_drivers-pc \
+    genodelabs/pkg/x86_64/system_clock-pc \
+    genodelabs/pkg/x86_64/trace_logger \
+    genodelabs/bin/x86_64/base-hw-pc \
+    CROSS_DEV_PREFIX="${XPREFIX}")
+
 make -C "${BUILD_DIR}" run/sculpt_qr KERNEL=hw BOARD=pc \
-    RUN_OPT="--include boot_dir/hw --include image/iso --include depot/download"
+    RUN_OPT="--include boot_dir/hw --include image/iso"
 
 RAW_ISO="${BUILD_DIR}/var/run/sculpt_qr.iso"
 if [[ ! -f "${RAW_ISO}" ]]; then

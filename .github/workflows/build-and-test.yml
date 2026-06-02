@@ -320,34 +320,35 @@ jobs:
             echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
               ~/genode/build/x86_64/etc/build.conf
 
-      - name: Diagnose depot tools available
+      - name: Create missing depot archives
         run: |
-          echo "=== tool/depot/ ===" && ls ~/genode/tool/depot/ 2>/dev/null || echo "missing"
-          echo "=== tool/run/ (depot-related) ===" && ls ~/genode/tool/run/ | grep -i depot || echo "none"
-          echo "=== tool/run/depot/ ===" && ls ~/genode/tool/run/depot/ 2>/dev/null || echo "missing"
-          echo "=== depot/genodelabs/download ===" && cat ~/genode/depot/genodelabs/download 2>/dev/null || echo "missing"
-          echo "=== head of tool/depot/download ===" && head -20 ~/genode/tool/depot/download 2>/dev/null || echo "missing"
-          echo "=== build.conf repos (enabled) ===" && grep '^REPOSITORIES' ~/genode/build/x86_64/etc/build.conf
-
-      - name: Download Sculpt depot packages
-        run: |
-          # Import genodelabs GPG key so tool/depot/download can verify signatures
-          gpg --import ~/genode/depot/genodelabs/pubkey 2>/dev/null || true
-          # Use Genode's own depot download tool with the known Sculpt 26.05 archive list
-          cd ~/genode && ./tool/depot/download \
-            genodelabs/pkg/x86_64/acpica/2026-05-27 \
-            genodelabs/pkg/x86_64/black_hole/2026-05-27 \
-            genodelabs/pkg/x86_64/bsd_audio/2026-05-27 \
-            genodelabs/pkg/x86_64/dbg_download/2026-05-27 \
-            genodelabs/pkg/x86_64/pc_i2c_hid/2026-05-27 \
-            genodelabs/pkg/x86_64/recall_fs/2026-05-27 \
-            genodelabs/pkg/x86_64/record_play_mixer/2026-05-27 \
-            genodelabs/pkg/x86_64/sculpt/2026-05-27 \
-            genodelabs/pkg/x86_64/sculpt_drivers-pc/2026-05-27 \
-            genodelabs/pkg/x86_64/system_clock-pc/2026-05-27 \
-            genodelabs/pkg/x86_64/trace_logger/2026-05-27 \
-            genodelabs/bin/x86_64/base-hw-pc/2026-05-27 \
-            2>&1 | tee /tmp/depot_download.log
+          # tool/depot/download puts archives in public/ not depot/; and
+          # bin/x86_64/base-hw-pc returns 404 (not pre-built by Genode Labs).
+          # tool/depot/create is the correct approach: pkg archives are fast
+          # (just recipe metadata), bin/base-hw-pc compiles the hw kernel.
+          # After this, the run framework auto-downloads remaining bin archives
+          # for user-space components from depot.genode.org.
+          if [ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]; then
+            XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
+          else
+            XPREFIX=/usr/local/genode/bin/genode-x86-
+          fi
+          echo "Using CROSS_DEV_PREFIX=${XPREFIX}"
+          cd ~/genode && ./tool/depot/create \
+            genodelabs/pkg/x86_64/acpica \
+            genodelabs/pkg/x86_64/black_hole \
+            genodelabs/pkg/x86_64/bsd_audio \
+            genodelabs/pkg/x86_64/dbg_download \
+            genodelabs/pkg/x86_64/pc_i2c_hid \
+            genodelabs/pkg/x86_64/recall_fs \
+            genodelabs/pkg/x86_64/record_play_mixer \
+            genodelabs/pkg/x86_64/sculpt \
+            genodelabs/pkg/x86_64/sculpt_drivers-pc \
+            genodelabs/pkg/x86_64/system_clock-pc \
+            genodelabs/pkg/x86_64/trace_logger \
+            genodelabs/bin/x86_64/base-hw-pc \
+            CROSS_DEV_PREFIX="${XPREFIX}" \
+            2>&1 | tee /tmp/depot_create.log
 
       - name: Build Sculpt OS image with qr_diag
         run: |
