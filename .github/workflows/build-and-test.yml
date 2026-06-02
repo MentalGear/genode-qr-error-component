@@ -1,5 +1,12 @@
 name: Build and test qr_diag
 
+# Canonical Genode CI pattern (Foundations 26.05 §"System integration and
+# automated testing"): each AC test is a dedicated run script whose
+# run_genode_until call exits 0 on success and non-zero on timeout — exactly
+# the contract the autopilot tool expects.  No manual QEMU invocations or
+# grep-based checks; the run tool handles QEMU launch, pattern matching, retry,
+# and exit code.
+
 on:
   push:
     branches: ["main", "claude/**"]
@@ -25,8 +32,7 @@ jobs:
             e2fsprogs gdisk mtools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
-            python3 pkg-config autoconf wget curl ca-certificates \
-            gnat
+            wget ca-certificates gnat
 
       # ------------------------------------------------------------------ #
       # 2. Genode toolchain (prebuilt, ~200 MB)                             #
@@ -66,17 +72,15 @@ jobs:
       - name: Install component sources
         run: |
           mkdir -p ~/genode/repos/world/src/app/qr_diag
-          cp main.cc qrcodegen.c target.mk ~/genode/repos/world/src/app/qr_diag/
-
-          # qrcodegen.h is vendored alongside the .c; qr_diag.run goes to run/
-          cp qrcodegen.c ~/genode/repos/world/src/app/qr_diag/
-          # generate a minimal qrcodegen.h stub if not vendored separately
-          # (in the repo the .h must be present next to main.cc)
-          [ -f qrcodegen.h ] && \
-            cp qrcodegen.h ~/genode/repos/world/src/app/qr_diag/ || true
+          cp main.cc qrcodegen.c qrcodegen.h target.mk \
+            ~/genode/repos/world/src/app/qr_diag/
 
           mkdir -p ~/genode/repos/world/run
-          cp qr_diag.run ~/genode/repos/world/run/
+          cp qr_diag.run \
+             qr_diag_ac1.run \
+             qr_diag_ac4.run \
+             qr_diag_ac5.run \
+             ~/genode/repos/world/run/
 
       # ------------------------------------------------------------------ #
       # 5. Build directory + repos                                          #
@@ -85,95 +89,77 @@ jobs:
         run: |
           cd ~/genode
           ./tool/create_builddir x86_64
+
           # Enable world repo
           sed -i \
             's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
             build/x86_64/etc/build.conf || true
-          # Ensure all needed repos are active
-          for repo in base-hw base os demo libports dde_linux pc gems; do
+
+          # qr_diag links only base; we need base-hw for the hw kernel, os for
+          # nitpicker/timer/dynamic_rom, and gems for boot_fb.
+          for repo in base-hw base os gems; do
             grep -q "repos/$repo" build/x86_64/etc/build.conf || \
               echo "REPOSITORIES += \$(GENODE_DIR)/repos/$repo" \
                 >> build/x86_64/etc/build.conf
           done
 
-      # ------------------------------------------------------------------ #
-      # 6. Prepare ports                                                    #
-      # ------------------------------------------------------------------ #
-      - name: Cache prepared ports
-        id: cache-ports
-        uses: actions/cache@v4
-        with:
-          path: ~/genode/contrib
-          key: genode-ports-zlib-${{ hashFiles('~/genode/repos/libports/ports/zlib.port') }}
-
-      - name: Prepare zlib port
-        if: steps.cache-ports.outputs.cache-hit != 'true'
-        run: |
-          cd ~/genode
-          ./tool/ports/prepare_port zlib
-
-      # ------------------------------------------------------------------ #
-      # 7. Build the test image                                             #
-      # ------------------------------------------------------------------ #
-      - name: Build qr_diag image
-        run: |
-          cd ~/genode
-          make -C build/x86_64 run/qr_diag \
-            KERNEL=hw BOARD=pc \
-            RUN_OPT="--include image/iso" \
-            --no-print-directory \
-            2>&1 | tee /tmp/build.log
-          echo "Build exit: $?"
-
-      # ------------------------------------------------------------------ #
-      # 8. Run under QEMU, capture serial output, check ACs                #
-      # ------------------------------------------------------------------ #
-      - name: Run in QEMU and check acceptance criteria
-        run: |
-          ISO=~/genode/build/x86_64/var/run/qr_diag.iso
-
-          # Run headless for 15 s, capturing all serial/LOG output.
-          # AC-1: no "diag QR ready" in the first 3 s (healthy state).
-          # AC-2: "diag QR ready" appears after the 3 s failure injection.
-          timeout 15 qemu-system-x86_64 \
-            -m 512 -machine q35 -accel tcg \
-            -cdrom "$ISO" -boot d \
-            -nographic -serial stdio \
-            -device qemu-xhci -device usb-tablet \
-            2>&1 | tee /tmp/qemu.log || true
-
-          echo "--- Serial output ---"
-          cat /tmp/qemu.log
-
-          # AC-1: QR must NOT appear in the healthy window
-          if grep -q "diag QR ready" /tmp/qemu.log; then
-            FIRST=$(grep -n "diag QR ready" /tmp/qemu.log | head -1 | cut -d: -f1)
-            echo "QR appeared at log line $FIRST"
-            # We can't time-correlate perfectly here; just check it appears once
-            # (the dynamic_rom transition happens at 3s, well within 15s total)
-            echo "AC-2 PASS: QR rendered after failure injection"
+          # Run modules for hw kernel on QEMU (Foundations 26.05
+          # §"System integration and automated testing"):
+          #   boot_dir/hw  -- populate hw-kernel boot directory
+          #   power_on/qemu -- spawn QEMU
+          #   log/qemu      -- capture serial output and run expect patterns
+          #   image/iso     -- wrap boot dir into a bootable ISO
+          if grep -q '^RUN_OPT' build/x86_64/etc/build.conf; then
+            sed -i 's|^RUN_OPT.*|RUN_OPT = --include boot_dir/hw --include power_on/qemu --include log/qemu --include image/iso|' \
+              build/x86_64/etc/build.conf
           else
-            echo "AC-2 FAIL: 'diag QR ready' never appeared in serial output"
-            exit 1
+            echo 'RUN_OPT = --include boot_dir/hw --include power_on/qemu --include log/qemu --include image/iso' \
+              >> build/x86_64/etc/build.conf
           fi
 
-          # AC-5 (basic): no crash / assertion in output
-          if grep -Ei "assertion|Unhandled exception|PANIC|nullptr" /tmp/qemu.log; then
-            echo "AC-5 FAIL: crash/assertion detected"
-            exit 1
-          fi
-          echo "AC-5 PASS: no crash"
+      # ------------------------------------------------------------------ #
+      # 6. Compile-only smoke test (fastest feedback on API breakage)       #
+      # ------------------------------------------------------------------ #
+      - name: Compile
+        run: |
+          make -C ~/genode/build/x86_64 app/qr_diag KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/build.log
 
       # ------------------------------------------------------------------ #
-      # 9. Upload artifacts for manual QR decode (AC-3)                    #
+      # 7. AC-1: healthy state must not render a QR                        #
       # ------------------------------------------------------------------ #
-      - name: Upload serial log and ISO
+      - name: "AC-1: healthy state → no QR"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_diag_ac1 KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/ac1.log
+
+      # ------------------------------------------------------------------ #
+      # 8. AC-4: version_cap=1 triggers graceful warning, no crash/hang    #
+      # ------------------------------------------------------------------ #
+      - name: "AC-4: version_cap=1 → graceful warning"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_diag_ac4 KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/ac4.log
+
+      # ------------------------------------------------------------------ #
+      # 9. AC-5: 10 inject/recover cycles all render (tests _last_sig reset)#
+      # ------------------------------------------------------------------ #
+      - name: "AC-5: 10 inject/recover cycles → all render"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_diag_ac5 KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/ac5.log
+
+      # ------------------------------------------------------------------ #
+      # 10. Upload logs for inspection                                       #
+      # ------------------------------------------------------------------ #
+      - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: qr_diag-test-artifacts
+          name: qr_diag-test-logs
           path: |
             /tmp/build.log
-            /tmp/qemu.log
-            ~/genode/build/x86_64/var/run/qr_diag.iso
+            /tmp/ac1.log
+            /tmp/ac4.log
+            /tmp/ac5.log
           retention-days: 7

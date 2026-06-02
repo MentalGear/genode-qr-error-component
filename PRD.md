@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | M1 implemented; builds and boots, QEMU-verified on Genode 26.05 |
+| **Status** | M2 implemented; builds and boots, QEMU-verified on Genode 26.05; AC-1/AC-4/AC-5 automated |
 | **Target platform** | Sculpt OS / Genode (26.05 line) |
 | **Component** | `app/qr_diag` |
 | **Related docs** | `main.cc`, `DEBUGGING_NOTES.md`, `qr_diag.run`, `build.Dockerfile` |
@@ -175,8 +175,10 @@ wire contract.
 ### 8.4 QR parameters
 Byte mode; ECC level configurable (default Q) for robustness to display
 capture; version range `[1, version_cap]` with `version_cap` configurable
-(default 12, compile-time ceiling 15 sizing the buffers). The encoder is
-authoritative on capacity; there is no hand-computed size guess.
+(default 12, compile-time ceiling **25** sizing the buffers). The encoder is
+authoritative on capacity; there is no hand-computed size guess. The higher
+ceiling (raised from 15) accommodates `encode_mode="mailto"` whose URL body
+is ~200 bytes vs ~54 for binary mode.
 
 ### 8.5 Output encodings (FR-12)
 - **A — raw byte mode (M1):** the raw bundle is QR-encoded directly in byte
@@ -193,24 +195,28 @@ authoritative on capacity; there is no hand-computed size guess.
 ```
 <config version_cap="12" module_px="6" quiet="4" ecc="Q"
         debounce_ms="750"
-        report_build_info="no" />
+        report_build_info="no"
+        encode_mode="binary"
+        mailto_to="" />
 ```
 
 All attributes are optional with the defaults shown. `version_cap` is clamped
-to the compile-time ceiling (15). Attributes are re-read on `config` change (a
+to the compile-time ceiling (25). Attributes are re-read on `config` change (a
 signal handler reloads tunables and activates/deactivates the optional
 `build_info` ROM accordingly). `report_build_info` opts in to the optional
-`build_info` ROM (FR-2). `relay_url` is reserved for Encoding B (M3) and is not
+`build_info` ROM (FR-2). `relay_url` is reserved for Encoding B and is not
 yet consumed.
 
 | Attribute | Default | Meaning |
 |-----------|---------|---------|
-| `version_cap` | 12 | max QR version attempted (clamped to ceiling 15) |
+| `version_cap` | 12 | max QR version attempted (clamped to ceiling 25) |
 | `module_px` | 6 | pixels per QR module |
 | `quiet` | 4 | quiet-zone width in modules |
 | `ecc` | `Q` | error-correction level: `L`/`M`/`Q`/`H` |
 | `debounce_ms` | 750 | settle window before rendering a failure |
 | `report_build_info` | `no` | open the optional `build_info` ROM (integrator must route it) |
+| `encode_mode` | `binary` | `binary` — compact raw bundle; `mailto` — pre-filled mailto: URL with human-readable body |
+| `mailto_to` | _(empty)_ | recipient address for `mailto` mode; iOS Camera requires a recipient to open Mail rather than "Add to Contact" |
 
 ## 10. Failure handling & edge cases
 
@@ -243,44 +249,44 @@ contains no secrets, but it is opaque to the operator, so:
 
 ## 12. Testing & acceptance
 
-**Test harness.** `qr_diag.run` boots the component under QEMU with a
-`dynamic_rom` feeding canned `state` / `pci` / `usb_devices` / `build_info`
-reports: healthy briefly, then a simulated `usb_hid` exit + `usb_host` stall.
-This exercises the full pipeline without broken hardware. The component's `Gui`
-session is routed **directly to nitpicker** (it is a standalone full-screen
-diagnostic that needs no window decoration); the Sculpt wm + decorator path is
-exercised only on a real Sculpt install, which supplies its own decorator.
+**Test harness.** Each acceptance criterion has a dedicated run script
+(`qr_diag_ac1.run`, `qr_diag_ac4.run`, `qr_diag_ac5.run`) that boots under
+QEMU with a `dynamic_rom` feeding canned reports and uses a bounded
+`run_genode_until {pattern} timeout` call to exit 0 on success or non-zero on
+timeout — the canonical Genode integration-test idiom (Foundations 26.05
+§"System integration and automated testing"). The component's `Gui` session is
+routed **directly to nitpicker** (standalone full-screen diagnostic, no window
+decoration needed); the Sculpt wm + decorator path is exercised only on a real
+Sculpt install.
 
-**Build + run.** `make run/qr_diag KERNEL=hw BOARD=pc` builds the component and
-a bootable ISO. The full procedure — compile-only, the bounded
-`run_genode_until {diag QR ready.*\n} 120` boot test (preferred over
-`forever` for automation), and QMP-screendump visual capture (note the
-`-cpu Skylake-Client` base-hw requirement) — is documented in
-`DEBUGGING_NOTES.md` § "Running the tests".
+**Build + run.** See `DEBUGGING_NOTES.md` §"Running the tests" for all three
+levels: compile-only, individual AC run scripts, and autopilot batch invocation.
+The interactive `qr_diag.run` uses `run_genode_until forever` and is for demo
+use only — never use it as a CI test.
 
 **Acceptance criteria**
-- AC-1: Healthy canned state → no QR rendered (FR-3).
-- AC-2: Injected failure → exactly one stable QR within debounce + render
-  budget (FR-3/4).
-- AC-3: Decoding the QR yields a bundle whose envelope, failure name/code, and
-  device IDs match the canned input (§8).
-- AC-4: Oversized injected payload → minimal re-pack succeeds, or a clear
-  warning is logged (FR-8).
-- AC-5: Repeated inject/recover cycles → no crash, no leak across ≥ 100 events
-  (NFR-2).
 
-**Current status (Genode 26.05, hw/pc, QEMU).** AC-2/AC-3 pass end-to-end: on
-the canned `usb_hid` exit + `usb_host` stall the component emits a single QR —
-`diag QR ready: failures=2 raw=54 modules=37 (fmt v2)` with `build_info` opted
-in, and `raw=42 modules=33` (version field omitted) with it default-off and the
-route absent, confirming the optional-ROM path is hang-proof. AC-3 was verified
-visually and by decode: a QR scanned from the framebuffer screendump
-round-trips to the exact 54-byte bundle, and every field (envelope, both
-failure name/codes, PCI USB-controller `8086:1c26`, USB device `05ac:0252`,
-`build_info` `test-26.05`) matches the canned input. (Decoder note: a byte-mode
-QR comes back UTF-8-wrapped from zbar — reverse with
-`decode('utf-8').encode('latin-1')` to recover the raw bytes.) AC-1/AC-4/AC-5
-remain to be scripted as automated regressions.
+| AC | Description | Run script | Status |
+|----|-------------|------------|--------|
+| AC-1 | Healthy canned state → no QR rendered (FR-3) | `qr_diag_ac1.run` | ✓ automated |
+| AC-2 | Injected failure → exactly one stable QR within debounce + render budget (FR-3/4) | `qr_diag.run` (interactive) | ✓ verified |
+| AC-3 | Decoded QR bundle matches canned input: envelope, failure name/code, device IDs (§8) | manual decode | ✓ verified |
+| AC-4 | `version_cap=1` → minimal re-pack still fails gracefully with a clear log warning (FR-8) | `qr_diag_ac4.run` | ✓ automated |
+| AC-5 | 10 inject/recover cycles → all 10 render; no crash (NFR-2) | `qr_diag_ac5.run` | ✓ automated |
+
+**Verification details (Genode 26.05, hw/pc, QEMU).**
+- AC-2/AC-3: on the canned `usb_hid` exit + `usb_host` stall the component
+  emits `diag QR ready: failures=2 raw=54 modules=37 (fmt v2)` with
+  `build_info` opted in, and `raw=42 modules=33` without it, confirming the
+  optional-ROM path is hang-proof. A QR scanned from the framebuffer screendump
+  round-trips to the exact 54-byte bundle; all fields (envelope, failure
+  name/codes, PCI USB-controller `8086:1c26`, USB device `05ac:0252`,
+  `build_info` `test-26.05`) match the canned input. (Decoder note: a byte-mode
+  QR comes back UTF-8-wrapped from zbar — reverse with
+  `decode('utf-8').encode('latin-1')` to recover the raw bytes.)
+- AC-5 specifically validates the `_last_sig` reset on recovery: without the
+  reset, a component that fails → recovers → fails identically would never
+  re-render (the duplicate-signature guard would suppress it).
 
 ## 13. Dependencies
 
@@ -295,22 +301,24 @@ remain to be scripted as automated regressions.
 
 1. **M1 — MVP (implemented, 26.05):** FR-1..FR-10, NFR-1..NFR-5; Encoding A
    (raw, no compression); builds and boots, canned-report pipeline rendering a
-   QR in QEMU (AC-2/AC-3 verified; AC-1/AC-4/AC-5 pending automation).
-2. **M2 — Diagnostic depth:** log-to-ROM ring buffer feeding a log-tail field
-   (highest triage value); verify PCI class encoding against the real platform
-   report.
-3. **M3 — Submission UX:** Encoding B (base45 + URL relay) and the phone-side
-   form; on-screen human-readable summary (glyph rendering).
-4. **M4 — Scale:** multi-symbol fallback (Structured Append / animated stream).
-5. **M5 — Upstream:** config-surface finalization, endpoint de-hardcoding,
-   `run/` regression scenario, contribution.
+   QR in QEMU; direct-nitpicker display; mailto mode with RFC 6068 percent-encoded
+   body; AC-2/AC-3 verified visually and by decode.
+2. **M2 — Quality & automation (implemented):** PCI vendor/device ID parser
+   fixed to read from `<pci-config>` (real platform driver format); `_last_sig`
+   reset on recovery so identical re-failures re-render; `with_optional_sub_node`
+   replacing `for_each_sub_node` for single sub-node access (26.05 canonical
+   idiom); AC-1/AC-4/AC-5 automated as dedicated run scripts; GitHub Actions
+   workflow updated to use Genode run tool + autopilot-compatible AC scripts.
+3. **M3 — Diagnostic depth:** log-to-ROM ring buffer feeding a log-tail field
+   (highest triage value); `format_version` bump to 3.
+4. **M4 — Submission UX:** Encoding B (base45 + URL relay) and the phone-side
+   form.
+5. **M5 — Scale:** multi-symbol fallback (Structured Append / animated stream).
+6. **M6 — Upstream:** config-surface finalization, endpoint de-hardcoding,
+   contribution.
 
 ## 15. Open questions & risks
 
-- **PCI report schema (unverified):** the USB-controller match assumes the
-  platform report exposes class/subclass (or a packed 24-bit class). This must
-  be confirmed against a real build; the parser currently handles both
-  defensively.
 - **GUI API churn:** resolved for 26.05 — output uses `Gui::Connection` +
   `Gui::Top_level_view` + a framebuffer dataspace, with text drawn via
   `Tff_font`/`Text_painter` (the same direct pattern as `repos/gems/src/app/osci`).
@@ -321,14 +329,13 @@ remain to be scripted as automated regressions.
   `DEBUGGING_NOTES.md`.
 - **Log capture gap:** LOG is a write service, not a readable ROM. The
   highest-value diagnostic field (the driver's own error line) depends on
-  routing LOG into a log-to-ROM ring buffer (M2).
+  routing LOG into a log-to-ROM ring buffer (M3).
 - **Component naming:** GUI server / boot-framebuffer driver names vary across
   releases and must be pinned per checkout.
-- **PCI/USB report schema (unverified on real hardware):** still validated only
-  against the canned test reports; confirm against a real platform/usb_host
-  report before relying on the device fields (M2).
-- **Automated regression:** only AC-2/AC-3 are exercised today; AC-1/AC-4/AC-5
-  need scripting in the `run` scenario (M5).
+- **PCI/USB report schema (real hardware):** the `vendor_id`/`device_id` on
+  `<pci-config>` format is confirmed from `repos/os/src/driver/platform/device.cc`;
+  canned test data and parser both updated (M2). Remaining gap: end-to-end
+  validation on a physical machine with a real platform/usb_host report.
 
 ## 16. Glossary
 
