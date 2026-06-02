@@ -226,7 +226,7 @@ jobs:
   # ------------------------------------------------------------------ #
   sculpt-image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     if: >
       (github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/claude/modest-knuth-mvbNj')
@@ -320,6 +320,30 @@ jobs:
             echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
               ~/genode/build/x86_64/etc/build.conf
 
+      # Ports are third-party source packages that tool/depot/create needs
+      # before it can compile any binary archive (including bin/base-hw-pc).
+      # Cache them by Sculpt version so they survive across workflow runs.
+      - name: Cache Genode ports
+        id: cache-ports
+        uses: actions/cache@v4
+        with:
+          path: ~/genode/contrib
+          key: genode-ports-sculpt-26.05-v1
+          restore-keys: genode-ports-sculpt-26.05-
+
+      - name: Prepare ports for depot archive creation
+        if: steps.cache-ports.outputs.cache-hit != 'true'
+        run: |
+          # These ports were reported as missing by tool/depot/create when
+          # creating the 12 Sculpt archives (including bin/base-hw-pc).
+          # prepare_port downloads and patches each third-party source tree.
+          cd ~/genode && ./tool/ports/prepare_port \
+            acpica bash coreutils curl dde_bsd dde_rump e2fsprogs-lib gnupg \
+            jitterentropy libarchive libc libgcrypt libnl libpng libssh linux \
+            linux-firmware ncurses openssl stb tcl ttf-bitstream-vera vim \
+            wpa_supplicant x86emu xz zlib \
+            2>&1 | tee /tmp/prepare_port.log
+
       - name: Create missing depot archives
         run: |
           # tool/depot/download puts archives in public/ not depot/; and
@@ -364,10 +388,14 @@ jobs:
           path: /tmp/sculpt_qr.iso
           retention-days: 30
 
-      - name: Upload build log
+      - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sculpt-qr-build-log
-          path: /tmp/sculpt_qr.log
+          path: |
+            /tmp/prepare_port.log
+            /tmp/depot_create.log
+            /tmp/sculpt_qr.log
           retention-days: 7
+          if-no-files-found: warn
