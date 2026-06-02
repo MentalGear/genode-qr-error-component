@@ -269,12 +269,20 @@ qemu-system-x86_64 \
 UTM wraps QEMU with a macOS-native UI. Use **Emulate** mode (not
 Virtualize — the ISO targets x86-64, not Apple Silicon).
 
+> **Important**: the ISO uses a BIOS/legacy GRUB bootloader, **not** UEFI.
+> If UTM drops into a "UEFI Interactive Shell" instead of booting, the
+> firmware is set to OVMF. Switch it to SeaBIOS as described in step 4.
+
 1. Open UTM → **Create a New Virtual Machine** → **Emulate**.
 2. Select **Other** as the operating system (no preset needed).
 3. Boot ISO: click **Browse** and choose `qr_diag_demo.iso`
    (or `sculpt_qr.iso`).
 4. Architecture: **x86\_64**. Machine: **Standard PC (Q35)**.
    RAM: **512 MB** is enough.
+   **Firmware: select SeaBIOS (not UEFI/OVMF)** — this is the critical
+   step. In the UTM wizard it appears as a dropdown next to the machine
+   type; in an existing VM go to **VM Settings → System → BIOS** and
+   choose **Legacy BIOS (SeaBIOS)**.
 5. Skip the disk image step — the ISO is self-contained and read-only.
 6. **Save**, then **Play**. The VM display opens and the Genode boot log
    scrolls by. The QR window appears automatically; no keyboard or mouse
