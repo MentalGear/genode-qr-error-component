@@ -279,15 +279,6 @@ jobs:
           git clone --depth 1 --branch sculpt-26.04 \
             https://codeberg.org/genodelabs/genode.git ~/genode
 
-      # Depot packages: cache keyed on the Sculpt image version.
-      - name: Cache Sculpt depot packages
-        id: cache-depot
-        uses: actions/cache@v4
-        with:
-          path: ~/genode/depot
-          key: genode-depot-sculpt-26.04-v1
-          restore-keys: genode-depot-sculpt-26.04-
-
       - name: Install component and Sculpt overlay
         run: |
           cp -r src/app    ~/genode/repos/world/
@@ -320,29 +311,49 @@ jobs:
             echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
               ~/genode/build/x86_64/etc/build.conf
 
-      # base-hw-pc (the HW kernel) is never pre-built on depot.genode.org.
-      # It must be compiled from source.  Only kernel-specific ports are needed
-      # (no zlib, no user-space ports soup).  Cache the compiled archive so
-      # subsequent runs skip the ~15 min kernel compilation.
-      - name: Cache compiled base-hw-pc depot archive
-        id: cache-base-hw
+      # Cache covers pkg archives + compiled base-hw-pc.  The ~200 userspace
+      # bin archives referenced inside the pkg manifests are NOT cached here —
+      # the run framework auto-downloads them from depot.genode.org at build
+      # time (only bin archives listed inside an already-present pkg manifest
+      # are fetched automatically; pkg archives themselves are not).
+      - name: Cache Sculpt depot archives
+        id: cache-depot
         uses: actions/cache@v4
         with:
-          path: ~/genode/depot/genodelabs/bin/x86_64/base-hw-pc
-          key: genode-base-hw-pc-sculpt-26.04-v1
+          path: ~/genode/depot/genodelabs
+          key: genode-depot-sculpt-26.04-v2
 
-      - name: Prepare kernel ports
-        if: steps.cache-base-hw.outputs.cache-hit != 'true'
+      # pkg archives are just manifests (hash + archive-list files read from
+      # local recipe trees) — no compilation, no ports, takes ~10 s.
+      - name: Create pkg depot archives
+        if: steps.cache-depot.outputs.cache-hit != 'true'
         run: |
-          # Prepare only the ports needed to compile base-hw-pc.
-          # User-space ports (bash, vim, zlib, etc.) are NOT needed here —
-          # the run framework downloads those userspace bin archives from depot.
+          cd ~/genode && ./tool/depot/create \
+            genodelabs/pkg/x86_64/acpica \
+            genodelabs/pkg/x86_64/black_hole \
+            genodelabs/pkg/x86_64/bsd_audio \
+            genodelabs/pkg/x86_64/dbg_download \
+            genodelabs/pkg/x86_64/pc_i2c_hid \
+            genodelabs/pkg/x86_64/recall_fs \
+            genodelabs/pkg/x86_64/record_play_mixer \
+            genodelabs/pkg/x86_64/sculpt \
+            genodelabs/pkg/x86_64/sculpt_drivers-pc \
+            genodelabs/pkg/x86_64/system_clock-pc \
+            genodelabs/pkg/x86_64/trace_logger \
+            2>&1 | tee /tmp/depot_pkg_create.log
+
+      # base-hw-pc is never pre-built by Genode Labs (only base-linux and
+      # base-nova are published).  Compile it from source with the minimal set
+      # of ports the hw kernel actually requires.
+      - name: Prepare kernel ports for base-hw-pc
+        if: steps.cache-depot.outputs.cache-hit != 'true'
+        run: |
           cd ~/genode && ./tool/ports/prepare_port \
             acpica dde_bsd jitterentropy libc linux x86emu xz \
             2>&1 | tee /tmp/prepare_port.log
 
       - name: Compile base-hw-pc depot archive
-        if: steps.cache-base-hw.outputs.cache-hit != 'true'
+        if: steps.cache-depot.outputs.cache-hit != 'true'
         run: |
           if [ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]; then
             XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
@@ -376,6 +387,7 @@ jobs:
           name: sculpt-qr-build-log
           path: |
             /tmp/prepare_port.log
+            /tmp/depot_pkg_create.log
             /tmp/depot_create.log
             /tmp/sculpt_qr.log
           retention-days: 7
