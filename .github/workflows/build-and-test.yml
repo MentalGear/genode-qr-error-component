@@ -222,11 +222,14 @@ jobs:
   # ------------------------------------------------------------------ #
   # Sculpt OS image — only when explicitly requested via workflow_dispatch
   # (downloads ~300 MB of Sculpt depot packages; ~60-90 min build time)
+  # Also runs automatically on push to the feature branch for CI verification.
   # ------------------------------------------------------------------ #
   sculpt-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true'
+    if: >
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/claude/modest-knuth-mvbNj')
 
     steps:
       - uses: actions/checkout@v4
