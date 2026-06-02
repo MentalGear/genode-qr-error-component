@@ -279,19 +279,13 @@ jobs:
           git clone --depth 1 --branch sculpt-26.04 \
             https://codeberg.org/genodelabs/genode.git ~/genode
 
-      # Depot packages: cache keyed on the Sculpt image version.
-      - name: Cache Sculpt depot packages
-        id: cache-depot
-        uses: actions/cache@v4
-        with:
-          path: ~/genode/depot
-          key: genode-depot-sculpt-26.04-v1
-          restore-keys: genode-depot-sculpt-26.04-
-
       - name: Install component and Sculpt overlay
         run: |
-          cp -r src/app    ~/genode/repos/world/
-          cp -r src/server ~/genode/repos/world/
+          # Genode build system expects src/app/<name>/target.mk inside a repo.
+          # Copy into repos/world/src/ (not repos/world/ directly).
+          mkdir -p ~/genode/repos/world/src
+          cp -r src/app    ~/genode/repos/world/src/
+          cp -r src/server ~/genode/repos/world/src/
 
           mkdir -p ~/genode/repos/world/run
           cp run/*.run ~/genode/repos/world/run/
@@ -320,29 +314,39 @@ jobs:
             echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
               ~/genode/build/x86_64/etc/build.conf
 
-      # base-hw-pc (the HW kernel) is never pre-built on depot.genode.org.
-      # It must be compiled from source.  Only kernel-specific ports are needed
-      # (no zlib, no user-space ports soup).  Cache the compiled archive so
-      # subsequent runs skip the ~15 min kernel compilation.
-      - name: Cache compiled base-hw-pc depot archive
-        id: cache-base-hw
+      # pkg archives at sculpt-26.04 are published on depot.genode.org.
+      # tool/depot/download fetches + verifies + extracts them (and all
+      # transitive api/src/bin dependencies) in one call.  This is much faster
+      # than tool/depot/create which would require all 26 third-party ports.
+      # base-hw-pc is never published; it must be compiled — no ports needed
+      # (the hw kernel is self-contained within the Genode source tree).
+      # grub2 is needed for the ISO bootloader image.
+      - name: Cache Sculpt depot archives
+        id: cache-depot
         uses: actions/cache@v4
         with:
-          path: ~/genode/depot/genodelabs/bin/x86_64/base-hw-pc
-          key: genode-base-hw-pc-sculpt-26.04-v1
+          path: ~/genode/depot/genodelabs
+          key: genode-depot-sculpt-26.04-v3
 
-      - name: Prepare kernel ports
-        if: steps.cache-base-hw.outputs.cache-hit != 'true'
+      - name: Download pkg depot archives from depot.genode.org
+        if: steps.cache-depot.outputs.cache-hit != 'true'
         run: |
-          # Prepare only the ports needed to compile base-hw-pc.
-          # User-space ports (bash, vim, zlib, etc.) are NOT needed here —
-          # the run framework downloads those userspace bin archives from depot.
-          cd ~/genode && ./tool/ports/prepare_port \
-            acpica dde_bsd jitterentropy libc linux x86emu xz \
-            2>&1 | tee /tmp/prepare_port.log
+          cd ~/genode && ./tool/depot/download \
+            genodelabs/pkg/x86_64/acpica/2026-04-21 \
+            genodelabs/pkg/x86_64/black_hole/2026-04-16 \
+            genodelabs/pkg/x86_64/bsd_audio/2026-04-16 \
+            genodelabs/pkg/x86_64/dbg_download/2026-04-29 \
+            genodelabs/pkg/x86_64/pc_i2c_hid/2026-04-21 \
+            genodelabs/pkg/x86_64/recall_fs/2026-04-16 \
+            genodelabs/pkg/x86_64/record_play_mixer/2026-04-16 \
+            genodelabs/pkg/x86_64/sculpt/2026-04-30 \
+            genodelabs/pkg/x86_64/sculpt_drivers-pc/2026-04-30 \
+            genodelabs/pkg/x86_64/system_clock-pc/2026-04-29 \
+            genodelabs/pkg/x86_64/trace_logger/2026-04-16 \
+            2>&1 | tee /tmp/depot_download.log
 
       - name: Compile base-hw-pc depot archive
-        if: steps.cache-base-hw.outputs.cache-hit != 'true'
+        if: steps.cache-depot.outputs.cache-hit != 'true'
         run: |
           if [ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]; then
             XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
@@ -354,6 +358,11 @@ jobs:
             genodelabs/bin/x86_64/base-hw-pc \
             CROSS_DEV_PREFIX="${XPREFIX}" \
             2>&1 | tee /tmp/depot_create.log
+
+      - name: Prepare grub2 port for ISO bootloader
+        run: |
+          cd ~/genode && ./tool/ports/prepare_port grub2 \
+            2>&1 | tee /tmp/prepare_port.log
 
       - name: Build Sculpt OS image with qr_diag
         run: |
@@ -376,6 +385,7 @@ jobs:
           name: sculpt-qr-build-log
           path: |
             /tmp/prepare_port.log
+            /tmp/depot_download.log
             /tmp/depot_create.log
             /tmp/sculpt_qr.log
           retention-days: 7
