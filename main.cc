@@ -150,7 +150,11 @@ struct Qr_diag::Main
 
 	Signal_handler<Main> _config_handler { _env.ep(), *this, &Main::_handle_config };
 	Signal_handler<Main> _state_handler  { _env.ep(), *this, &Main::_handle_state  };
-	Signal_handler<Main> _timer_handler  { _env.ep(), *this, &Main::_render_now    };
+
+	/* One_shot_timeout is the canonical non-blocking debounce idiom in 26.05;
+	 * it switches _timer to TIMEOUT_FRAMEWORK mode (more accurate curr_time,
+	 * safe rescheduling via schedule() without an explicit discard). */
+	Timer::One_shot_timeout<Main> _debounce { _timer, *this, &Main::_render_now };
 
 	Main(Env &env) : _env(env)
 	{
@@ -160,7 +164,6 @@ struct Qr_diag::Main
 		_handle_config();   /* load tunables and resolve build_info opt-in */
 
 		_state_rom.sigh(_state_handler);
-		_timer.sigh(_timer_handler);
 		_handle_state();    /* evaluate current state at startup */
 	}
 
@@ -317,10 +320,10 @@ struct Qr_diag::Main
 		if (sig == _last_sig) return;               /* unchanged -> skip */
 		_last_sig = sig;
 
-		_timer.trigger_once(_cfg.debounce_us);      /* settle, then _render_now */
+		_debounce.schedule(Genode::Microseconds { _cfg.debounce_us }); /* settle, then _render_now */
 	}
 
-	void _render_now()
+	void _render_now(Genode::Duration)
 	{
 		unsigned n = 0;
 		Genode::size_t raw_len = _pack(false, n);
@@ -407,7 +410,7 @@ struct Qr_diag::Main
 					pixels[(qr_y0 + y) * w + (qr_x0 + x)] = black;
 			}
 
-		_gui.framebuffer.refresh(0, 0, w, h);
+		_gui.framebuffer.refresh({ { 0, 0 }, Gui::Area { (unsigned)w, (unsigned)h } });
 	}
 };
 
