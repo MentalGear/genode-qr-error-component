@@ -37,6 +37,8 @@ struct Log_buf::Main
 
 	void _append(char const *src, size_t len)
 	{
+		size_t const fill_before = _fill;
+
 		for (size_t i = 0; i < len; ++i) {
 			unsigned char const c = (unsigned char)src[i];
 
@@ -45,7 +47,10 @@ struct Log_buf::Main
 				++i;
 				if (i < len && (unsigned char)src[i] == '[') {
 					++i;
-					while (i < len && (unsigned char)src[i] < 0x40) ++i;
+					/* ECMA-48 §5.4: parameter/intermediate bytes are 0x20-0x3F only;
+					 * C0 controls (0x00-0x1F) abort the sequence. */
+					while (i < len && (unsigned char)src[i] >= 0x20
+					               && (unsigned char)src[i] <  0x40) ++i;
 				}
 				/* for-loop ++i will skip the final byte of the sequence */
 				continue;
@@ -60,9 +65,10 @@ struct Log_buf::Main
 			_buf[_fill++] = (char)c;
 		}
 
-		_reporter.generate_xml([&] (Xml_generator &xml) {
-			xml.append_sanitized(_buf, _fill);
-		});
+		if (_fill != fill_before)
+			_reporter.generate_xml([&] (Xml_generator &xml) {
+				xml.append_sanitized(_buf, _fill);
+			});
 	}
 
 	struct Session : Rpc_object<Log_session>

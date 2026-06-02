@@ -516,7 +516,7 @@ struct Qr_diag::Main
 
 		log("diag QR ready: ", _cfg.mailto_mode ? "mailto" : "binary",
 		    " bytes=", raw_len, " modules=", qrcodegen_getSize(_qr),
-		    _cfg.mailto_mode ? "" : " (fmt v3)");
+		    " (fmt v3)");
 	}
 
 	/* =====================================================================

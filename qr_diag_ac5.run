@@ -123,7 +123,7 @@ install_config {
 
 build_boot_image [build_artifacts]
 
-append qemu_args " -m 512 -machine q35 -serial stdio "
+append qemu_args " -m 512 -serial stdio "
 
 # AC-5 pass: 10 consecutive QR renders in one boot without crash.
 # The first call boots QEMU; subsequent calls continue on the same spawn_id so

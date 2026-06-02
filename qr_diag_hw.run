@@ -15,7 +15,7 @@
 # Test in QEMU (headless, screenshot via QMP):
 #   see /tmp/screenshot.py (swap ISO path to qr_diag_hw.iso)
 
-assert {[have_spec x86_64]}
+assert {[have_board pc]}
 
 build {
 	core init timer lib/ld
@@ -162,6 +162,6 @@ install_config $config
 
 build_boot_image [build_artifacts]
 
-append qemu_args " -m 512 -machine q35 -serial stdio "
+append qemu_args " -m 512 -serial stdio "
 
 run_genode_until {diag QR ready.*\n} 60

@@ -92,7 +92,7 @@ install_config {
 
 build_boot_image [build_artifacts]
 
-append qemu_args " -m 512 -machine q35 -serial stdio "
+append qemu_args " -m 512 -serial stdio "
 
 # AC-1 pass: "healthy" log appears; test exits before any "diag QR ready".
 run_genode_until {qr_diag: healthy, no failure detected.*\n} 30

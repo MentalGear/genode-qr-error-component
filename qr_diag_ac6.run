@@ -127,7 +127,7 @@ install_config {
 
 build_boot_image [build_artifacts]
 
-append qemu_args " -m 512 -machine q35 -serial stdio "
+append qemu_args " -m 512 -serial stdio "
 
 # AC-6 pass: QR rendered with log tail enabled; fmt v3 confirms M3 wire format.
 run_genode_until {diag QR ready.*fmt v3.*\n} 30

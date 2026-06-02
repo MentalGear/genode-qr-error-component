@@ -152,7 +152,7 @@ install_config {
 
 build_boot_image [build_artifacts]
 
-append qemu_args " -m 512 -machine q35 -serial stdio "
+append qemu_args " -m 512 -serial stdio "
 append qemu_args " -device qemu-xhci -device usb-tablet "   ;# exercise usb_hid path
 
 run_genode_until forever

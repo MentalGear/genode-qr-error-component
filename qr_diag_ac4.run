@@ -99,7 +99,7 @@ install_config {
 
 build_boot_image [build_artifacts]
 
-append qemu_args " -m 512 -machine q35 -serial stdio "
+append qemu_args " -m 512 -serial stdio "
 
 # AC-4 pass: graceful "even when minimal" warning with no crash/hang.
 run_genode_until {diagnostic payload exceeds version-1 QR even when minimal.*\n} 30
