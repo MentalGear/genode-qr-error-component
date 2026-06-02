@@ -1,0 +1,10 @@
+option
+
++ child qr_diag | binary: qr_diag | caps: 200 | ram: 8M
+  + config | version_cap: 12 | ecc: Q | debounce_ms: 750
+  + connect
+    + gui         | + child gui
+    + rom state   | + parent | label: state
+    + rom pci     | + child report | label: platform/devices
+    + rom usb_devices | + child report | label: usb/devices
+-

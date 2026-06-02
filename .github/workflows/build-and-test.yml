@@ -11,6 +11,14 @@ on:
   push:
     branches: ["main", "claude/**"]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      build_sculpt_image:
+        description: "Build full Sculpt OS image with qr_diag (downloads ~300 MB depot packages)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["true", "false"]
 
 jobs:
   build-and-test:
@@ -173,3 +181,112 @@ jobs:
           name: qr_diag_demo-iso
           path: /tmp/qr_diag_demo.iso
           retention-days: 30
+
+  # ------------------------------------------------------------------ #
+  # Sculpt OS image — only when explicitly requested via workflow_dispatch
+  # (downloads ~300 MB of Sculpt depot packages; ~60-90 min build time)
+  # ------------------------------------------------------------------ #
+  sculpt-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git make gcc g++ \
+            libncurses-dev expect xz-utils flex bison gperf gawk \
+            e2fsprogs gdisk mtools xorriso \
+            grub-pc-bin grub-efi-amd64-bin \
+            qemu-system-x86 \
+            wget curl ca-certificates gnat gnupg
+
+      - name: Cache Genode toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/genode
+          key: genode-toolchain-25.05-ubuntu-24.04
+
+      - name: Download Genode toolchain
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+        run: |
+          wget -q https://codeberg.org/genodelabs/genode/releases/download/25.05/genode-toolchain-25.05-ubuntu-24.04.tar.xz \
+               -O /tmp/tc.tar.xz
+          sudo tar xPf /tmp/tc.tar.xz
+
+      - name: Cache Genode sources
+        id: cache-genode
+        uses: actions/cache@v4
+        with:
+          path: ~/genode
+          key: genode-src-26.05
+
+      - name: Clone Genode sources
+        if: steps.cache-genode.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch 26.05 \
+            https://codeberg.org/genodelabs/genode.git ~/genode
+
+      # Depot packages are large; cache them keyed on the Sculpt version so
+      # they survive across workflow runs but are invalidated on version bumps.
+      - name: Cache Sculpt depot packages
+        id: cache-depot
+        uses: actions/cache@v4
+        with:
+          path: ~/genode/depot
+          key: genode-depot-sculpt-26.05-v1
+          restore-keys: genode-depot-sculpt-26.05-
+
+      - name: Install component and Sculpt overlay
+        run: |
+          cp -r src/app    ~/genode/repos/world/
+          cp -r src/server ~/genode/repos/world/
+
+          mkdir -p ~/genode/repos/world/run
+          cp run/*.run ~/genode/repos/world/run/
+
+          # Sculpt overlay: ingredients file + option file for qr_diag
+          mkdir -p ~/genode/repos/world/sculpt/option
+          cp -r sculpt/. ~/genode/repos/world/sculpt/
+
+          # Set up genodelabs depot user (pubkey + download URL)
+          mkdir -p ~/genode/depot/genodelabs
+          cp ~/genode/repos/gems/sculpt/depot/genodelabs/pubkey \
+             ~/genode/depot/genodelabs/pubkey
+          cp ~/genode/repos/gems/sculpt/depot/genodelabs/download \
+             ~/genode/depot/genodelabs/download
+
+      - name: Create build directory
+        run: |
+          cd ~/genode
+          ./tool/create_builddir x86_64
+          sed -i \
+            's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
+            build/x86_64/etc/build.conf
+
+      - name: Build Sculpt OS image with qr_diag
+        run: |
+          make -C ~/genode/build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
+            RUN_OPT="--include boot_dir/hw --include image/iso" \
+            2>&1 | tee /tmp/sculpt_qr.log
+          cp ~/genode/build/x86_64/var/run/sculpt_qr.iso /tmp/sculpt_qr.iso
+
+      - name: Upload Sculpt OS ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: sculpt-qr-iso
+          path: /tmp/sculpt_qr.iso
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sculpt-qr-build-log
+          path: /tmp/sculpt_qr.log
+          retention-days: 7

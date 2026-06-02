@@ -1,0 +1,31 @@
+# sculpt_qr.run -- Sculpt 26.05 for PC with qr_diag auto-loaded.
+#
+# qr_diag starts automatically as part of the Sculpt runtime and displays
+# a QR code whenever a runtime child exits with a non-zero code or enters
+# state="incomplete".  No input device or network is required on the target.
+#
+# The QR encodes the failed-child names, PCI USB host controllers, and
+# attached USB devices in compact binary wire format (fmt v3).
+#
+# Build the bootable ISO (QEMU or real PC hardware):
+#   make -C build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
+#        RUN_OPT="--include boot_dir/hw --include image/iso"
+#   # ISO: build/x86_64/var/run/sculpt_qr.iso
+#
+# Prerequisites: Genode 26.05 sources, toolchain 25.05, depot access
+#   (the build downloads ~300 MB of Sculpt depot packages from depot.genode.org)
+#
+# Run in QEMU to trigger a failure: configure the VM with a NIC or USB
+# controller that Sculpt has no driver for; the QR appears once the driver
+# probe fails (typically within ~30 s of boot).
+
+assert {[have_board pc]}
+
+# Select our customised Sculpt ingredient set (sculpt/qr_diag-pc.sculpt),
+# which extends default-pc.sculpt with "build: app/qr_diag" and
+# "option: qr_diag".
+set ::env(SCULPT) qr_diag
+
+# Build the full Sculpt image.  sculpt.run handles depot package download,
+# source build, model.tar / depot.tar creation, and boot image assembly.
+source ${genode_dir}/repos/gems/run/sculpt.run

@@ -21,8 +21,12 @@ src/
   server/log_buf/       companion LOG server; buffers recent output as a Report/ROM
     main.cc
     target.mk
+sculpt/
+  qr_diag-pc.sculpt     Sculpt 26 PC ingredient file (extends default-pc.sculpt)
+  option/qr_diag        depot_deploy option: auto-starts qr_diag inside the runtime
 run/
-  qr_diag_demo.run      Sculpt-style demo: motif WM + 3 failures + mailto QR (→ CI ISO artifact)
+  sculpt_qr.run         Full Sculpt 26 OS image with qr_diag auto-loaded (→ CI ISO, manually triggered)
+  qr_diag_demo.run      Standalone demo: motif WM + 3 canned failures + mailto QR (→ CI ISO)
   qr_diag.run           interactive demo (run_genode_until forever)
   qr_diag_screenshot.run  mailto mode + log_buf; good for visual screenshots
   qr_diag_hw.run        hardware ISO: real ACPI → pci_decode → qr_diag
@@ -91,6 +95,77 @@ Run all four via autopilot:
 tool/autopilot -t x86_64-pc-hw \
   -r qr_diag_ac1 -r qr_diag_ac4 -r qr_diag_ac5 -r qr_diag_ac6
 ```
+
+## Full Sculpt OS image with qr_diag
+
+`run/sculpt_qr.run` builds a real **Sculpt 26.05** system image for x86-64 PC
+with `qr_diag` permanently embedded and auto-started. No keyboard, pointer,
+or network is needed — when any runtime child exits non-zero or becomes
+`state="incomplete"`, the QR window appears automatically over the Sculpt
+desktop.
+
+### How failures happen naturally
+
+**On real hardware**: boot the ISO on a machine with a NIC, audio card, or
+peripheral that Genode's drivers do not support. The driver probe times out,
+the runtime init marks the child as failed, and `qr_diag` shows the QR within
+`debounce_ms` (750 ms default).
+
+**In QEMU**: pass a device model that Sculpt has no driver for, for example:
+
+```sh
+qemu-system-x86_64 -m 512 -cdrom sculpt_qr.iso -serial stdio \
+  -device virtio-net-pci   # no virtio-net driver in Sculpt → NIC probe fails
+```
+
+### Download a pre-built Sculpt+qr_diag ISO
+
+Go to **Actions → Build and test qr_diag** on this repository, click
+**Run workflow**, set **Build Sculpt OS image** to `true`, and run. Once
+the job finishes, download the **sculpt-qr-iso** artifact (retained 30 days).
+
+### Build the Sculpt image yourself
+
+Requires internet access (downloads ~300 MB of Sculpt depot packages from
+`https://depot.genode.org` on the first run; subsequent runs use the cache).
+
+```sh
+# one-time depot setup — copies pubkey + download URL into the local depot
+mkdir -p ~/genode/depot/genodelabs
+cp ~/genode/repos/gems/sculpt/depot/genodelabs/pubkey  ~/genode/depot/genodelabs/
+cp ~/genode/repos/gems/sculpt/depot/genodelabs/download ~/genode/depot/genodelabs/
+
+# install sculpt overlay into world repo
+cp -r sculpt/. ~/genode/repos/world/sculpt/
+
+# build
+make -C build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
+     RUN_OPT="--include boot_dir/hw --include image/iso"
+# ISO: build/x86_64/var/run/sculpt_qr.iso
+```
+
+Boot the ISO in QEMU or burn to USB:
+```sh
+qemu-system-x86_64 -m 512 -cdrom build/x86_64/var/run/sculpt_qr.iso \
+  -machine q35 -serial stdio -no-reboot
+
+# or burn to USB
+dd if=build/x86_64/var/run/sculpt_qr.iso of=/dev/sdX bs=1M status=progress
+```
+
+### How qr_diag is wired into Sculpt
+
+`sculpt/option/qr_diag` adds `qr_diag` as a static runtime child. It reads
+from Sculpt's existing reports — no new report infrastructure required:
+
+| ROM label requested | Source |
+|---|---|
+| `state` | runtime monitor → outer `report_rom` (`runtime -> state`) |
+| `pci` | `child report` label `platform/devices` (platform driver) |
+| `usb_devices` | `child report` label `usb/devices` (USB host driver) |
+| Gui | `child gui` (nitpicker) — direct client, cannot be hidden by WM |
+
+---
 
 ## Sculpt-style demo ISO (plug-and-play try-out)
 
