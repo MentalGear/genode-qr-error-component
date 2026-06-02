@@ -37,7 +37,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential git make gcc g++ \
             libncurses-dev expect xz-utils flex bison gperf gawk \
-            e2fsprogs gdisk mtools xorriso \
+            e2fsprogs gdisk mtools dosfstools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
             wget ca-certificates gnat
@@ -156,8 +156,43 @@ jobs:
           make -C ~/genode/build/x86_64 run/qr_diag_demo KERNEL=hw BOARD=pc \
             RUN_OPT="--include boot_dir/hw --include image/iso" \
             2>&1 | tee /tmp/demo.log
-          # Copy ISO to workspace so the upload step can find it
-          cp ~/genode/build/x86_64/var/run/qr_diag_demo.iso /tmp/qr_diag_demo.iso
+
+          # Add UEFI (EFI) boot support so the ISO boots in UTM and other
+          # UEFI-only VMs without requiring a legacy BIOS setting.
+          RUN_DIR=~/genode/build/x86_64/var/run/qr_diag_demo
+          EMBEDDED=$(find ~/genode/contrib -name "embedded.img" | head -1)
+
+          grub-mkimage -o /tmp/bootx64.efi -O x86_64-efi -p /boot/grub \
+            all_video boot cat chain configfile echo ext2 fat font \
+            gfxmenu gfxterm gfxterm_background halt iso9660 \
+            loadenv loopback linux minicmd normal part_apple \
+            part_msdos part_gpt png reboot search search_fs_uuid \
+            search_fs_file search_label serial sleep test video multiboot2
+
+          dd if=/dev/zero of=/tmp/efi.img bs=1k count=2048
+          mkfs.fat -F 12 -n "EFIBOOT" /tmp/efi.img
+          mmd -i /tmp/efi.img ::/EFI ::/EFI/BOOT
+          mcopy -i /tmp/efi.img /tmp/bootx64.efi ::/EFI/BOOT/BOOTX64.EFI
+
+          mkdir -p $RUN_DIR/EFI/BOOT
+          cp /tmp/bootx64.efi $RUN_DIR/EFI/BOOT/BOOTX64.EFI
+
+          xorriso -out_charset utf-8 -report_about HINT -as mkisofs \
+            -f -l -R -hide-rr-moved \
+            --modification-date=2017101816570300 \
+            -b boot/grub/i386-pc/eltorito.img \
+            -no-emul-boot -boot-load-size 4 -boot-info-table \
+            --embedded-boot "$EMBEDDED" \
+            --protective-msdos-label \
+            -eltorito-alt-boot \
+            -append_partition 2 0xEF /tmp/efi.img \
+            -e --interval:appended_partition_2:all:: \
+            -no-emul-boot \
+            -isohybrid-gpt-basdat \
+            -o /tmp/qr_diag_demo.iso \
+            -r $RUN_DIR \
+            --sort-weight 0 / --sort-weight 1 /boot \
+            2>&1 | tee -a /tmp/demo.log
 
       # ------------------------------------------------------------------ #
       # 12. Upload logs and demo ISO for download                           #
@@ -202,7 +237,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential git make gcc g++ \
             libncurses-dev expect xz-utils flex bison gperf gawk \
-            e2fsprogs gdisk mtools xorriso \
+            e2fsprogs gdisk mtools dosfstools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
             wget curl ca-certificates gnat gnupg
