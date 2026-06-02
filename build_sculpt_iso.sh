@@ -129,8 +129,11 @@ fi
 # =============================================================================
 WORLD_REPO="${GENODE_DIR}/repos/world"
 echo "==> Installing qr_diag sources..."
-cp -r "${SCRIPT_DIR}/src/app"    "${WORLD_REPO}/"
-cp -r "${SCRIPT_DIR}/src/server" "${WORLD_REPO}/"
+# Genode build system resolves target 'app/qr_diag' as src/app/qr_diag/target.mk
+# inside a repository — must go under repos/world/src/, not repos/world/ directly.
+mkdir -p "${WORLD_REPO}/src"
+cp -r "${SCRIPT_DIR}/src/app"    "${WORLD_REPO}/src/"
+cp -r "${SCRIPT_DIR}/src/server" "${WORLD_REPO}/src/"
 mkdir -p "${WORLD_REPO}/run"
 cp "${SCRIPT_DIR}/run/"*.run "${WORLD_REPO}/run/"
 mkdir -p "${WORLD_REPO}/sculpt/option"
@@ -173,27 +176,36 @@ echo "    First run: ~60 min (fetches ~300 MB depot packages + builds kernel)"
 echo "    Subsequent runs: ~15 min (depot cached)"
 echo ""
 
-# Create depot archives that cannot be downloaded from depot.genode.org.
-# - pkg/* archives: fast (just recipe metadata files)
-# - bin/x86_64/base-hw-pc: compiles the hw kernel (~15 min, once)
-echo "==> Creating required depot archives (base-hw-pc must be built from source)..."
+# pkg archives at sculpt-26.04 are published on depot.genode.org;
+# tool/depot/download fetches + verifies + extracts them (including all
+# transitive api/src/bin dependencies) without needing any ports prepared.
+# base-hw-pc is never published and must be compiled from source — but
+# the hw kernel is fully self-contained in the Genode tree: no ports needed.
+# grub2 is required only for the ISO bootloader image.
+echo "==> Downloading pkg depot archives from depot.genode.org..."
+(cd "${GENODE_DIR}" && ./tool/depot/download \
+    genodelabs/pkg/x86_64/acpica/2026-04-21 \
+    genodelabs/pkg/x86_64/black_hole/2026-04-16 \
+    genodelabs/pkg/x86_64/bsd_audio/2026-04-16 \
+    genodelabs/pkg/x86_64/dbg_download/2026-04-29 \
+    genodelabs/pkg/x86_64/pc_i2c_hid/2026-04-21 \
+    genodelabs/pkg/x86_64/recall_fs/2026-04-16 \
+    genodelabs/pkg/x86_64/record_play_mixer/2026-04-16 \
+    genodelabs/pkg/x86_64/sculpt/2026-04-30 \
+    genodelabs/pkg/x86_64/sculpt_drivers-pc/2026-04-30 \
+    genodelabs/pkg/x86_64/system_clock-pc/2026-04-29 \
+    genodelabs/pkg/x86_64/trace_logger/2026-04-16)
+
+echo "==> Preparing grub2 port (ISO bootloader)..."
+(cd "${GENODE_DIR}" && ./tool/ports/prepare_port grub2)
+
+echo "==> Compiling base-hw-pc kernel depot archive (~15 min, once)..."
 if [[ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]]; then
     XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
 else
     XPREFIX=/usr/local/genode/bin/genode-x86-
 fi
 (cd "${GENODE_DIR}" && ./tool/depot/create \
-    genodelabs/pkg/x86_64/acpica \
-    genodelabs/pkg/x86_64/black_hole \
-    genodelabs/pkg/x86_64/bsd_audio \
-    genodelabs/pkg/x86_64/dbg_download \
-    genodelabs/pkg/x86_64/pc_i2c_hid \
-    genodelabs/pkg/x86_64/recall_fs \
-    genodelabs/pkg/x86_64/record_play_mixer \
-    genodelabs/pkg/x86_64/sculpt \
-    genodelabs/pkg/x86_64/sculpt_drivers-pc \
-    genodelabs/pkg/x86_64/system_clock-pc \
-    genodelabs/pkg/x86_64/trace_logger \
     genodelabs/bin/x86_64/base-hw-pc \
     CROSS_DEV_PREFIX="${XPREFIX}")
 
