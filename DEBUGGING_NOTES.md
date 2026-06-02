@@ -100,22 +100,30 @@ Three levels, fastest first. All require `KERNEL=hw BOARD=pc`.
 make -C build/x86_64 app/qr_diag KERNEL=hw BOARD=pc
 ```
 
-**2. Bounded boot test** (the canonical Genode integration-test idiom — boots
-under QEMU and exits the moment the success line matches, instead of hanging on
-`run_genode_until forever`):
+**2. Acceptance tests** (dedicated run scripts that boot under QEMU and exit
+the moment the success line matches — the canonical Genode integration-test
+idiom described in the Foundations 26.05 §"System integration and automated
+testing"):
 
 ```
-# in a throwaway copy of the run script, replace the last line with:
-#   run_genode_until {diag QR ready.*\n} 120
-make -C build/x86_64 run/qr_diag_<copy> KERNEL=hw BOARD=pc
-# -> "diag QR ready: failures=2 raw=54 modules=37 (fmt v2)"
-# -> "Run script execution successful."
+make -C build/x86_64 run/qr_diag_ac1 KERNEL=hw BOARD=pc   # healthy → no QR
+make -C build/x86_64 run/qr_diag_ac4 KERNEL=hw BOARD=pc   # version_cap=1 graceful
+make -C build/x86_64 run/qr_diag_ac5 KERNEL=hw BOARD=pc   # 10-cycle inject/recover
+```
+
+Each script uses a bounded `run_genode_until {pattern} timeout` and exits with
+`0` on success or a non-zero code on timeout, making them directly usable with
+the `autopilot` tool:
+
+```
+# from the genode tree root:
+tool/autopilot -t x86_64-pc-hw -r qr_diag_ac1 -r qr_diag_ac4 -r qr_diag_ac5
+# logs: /tmp/autopilot.<user>/x86_64/x86_64.pc.hw.qr_diag_ac<N>.log
 ```
 
 The committed `qr_diag.run` keeps `run_genode_until forever` for interactive
-demoing; for CI/automation use the bounded form. Do **not** plain-`make
-run/qr_diag` to "test" — `forever` never returns and Tcl `interact` mode does
-not relay serial to a redirected file.
+demoing only. Do **not** use it as a test — `forever` never returns and Tcl
+`interact` mode does not relay serial to a redirected file.
 
 **3. Visual verification (screenshot).** The log line only proves the payload
 *encoded*; it does not prove pixels reached the framebuffer. To capture the

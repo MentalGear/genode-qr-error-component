@@ -282,7 +282,7 @@ struct Qr_diag::Main
 			_pci_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 				bool usb = false;
 				Genode::uint16_t vid = 0, did = 0;
-				d.for_each_sub_node("pci-config", [&] (Node const &c) {
+				d.with_optional_sub_node("pci-config", [&] (Node const &c) {
 					unsigned const cls = c.attribute_value("class",    0U);
 					unsigned const sub = c.attribute_value("subclass", 0U);
 					if (sub) { if (cls == 0x0c && sub == 0x03) usb = true; }
@@ -351,7 +351,7 @@ struct Qr_diag::Main
 		_pci_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 			bool usb = false;
 			unsigned vid = 0, did = 0;
-			d.for_each_sub_node("pci-config", [&] (Node const &c) {
+			d.with_optional_sub_node("pci-config", [&] (Node const &c) {
 				unsigned const cls = c.attribute_value("class",    0U);
 				unsigned const sub = c.attribute_value("subclass", 0U);
 				if (sub) { if (cls == 0x0c && sub == 0x03) usb = true; }
