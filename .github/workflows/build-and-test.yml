@@ -42,13 +42,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /usr/local/genode
-          key: genode-toolchain-25.05
+          key: genode-toolchain-25.05-ubuntu-24.04
 
       - name: Download Genode toolchain
         if: steps.cache-toolchain.outputs.cache-hit != 'true'
         run: |
-          wget -q https://genode.org/files/toolchain-25.05.tar.xz -O /tmp/tc.tar.xz
-          sudo tar -xJf /tmp/tc.tar.xz -C /usr/local
+          wget -q https://codeberg.org/genodelabs/genode/releases/download/25.05/genode-toolchain-25.05-ubuntu-24.04.tar.xz \
+               -O /tmp/tc.tar.xz
+          sudo tar xPf /tmp/tc.tar.xz
 
       # ------------------------------------------------------------------ #
       # 3. Genode sources                                                    #
