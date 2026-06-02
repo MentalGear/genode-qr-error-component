@@ -244,15 +244,19 @@ contains no secrets, but it is opaque to the operator, so:
 ## 12. Testing & acceptance
 
 **Test harness.** `qr_diag.run` boots the component under QEMU with a
-`dynamic_rom` feeding canned `state` / `pci` / `usb_devices` reports: healthy
-for ~3 s, then a simulated `usb_hid` exit + `usb_host` stall. This exercises the
-full pipeline without broken hardware.
+`dynamic_rom` feeding canned `state` / `pci` / `usb_devices` / `build_info`
+reports: healthy briefly, then a simulated `usb_hid` exit + `usb_host` stall.
+This exercises the full pipeline without broken hardware. The component's `Gui`
+session is routed **directly to nitpicker** (it is a standalone full-screen
+diagnostic that needs no window decoration); the Sculpt wm + decorator path is
+exercised only on a real Sculpt install, which supplies its own decorator.
 
-**Build + run (verified).** `make run/qr_diag KERNEL=hw BOARD=pc` builds the
-component and a bootable ISO. For headless serial capture, run QEMU directly
-(the `run_genode_until forever` interact mode does not relay to a redirected
-file): `timeout N qemu-system-x86_64 -display none -m 512 -machine q35
--serial stdio -cdrom var/run/qr_diag.iso -cpu Skylake-Client …`.
+**Build + run.** `make run/qr_diag KERNEL=hw BOARD=pc` builds the component and
+a bootable ISO. The full procedure — compile-only, the bounded
+`run_genode_until {diag QR ready.*\n} 120` boot test (preferred over
+`forever` for automation), and QMP-screendump visual capture (note the
+`-cpu Skylake-Client` base-hw requirement) — is documented in
+`DEBUGGING_NOTES.md` § "Running the tests".
 
 **Acceptance criteria**
 - AC-1: Healthy canned state → no QR rendered (FR-3).
@@ -269,7 +273,13 @@ file): `timeout N qemu-system-x86_64 -display none -m 512 -machine q35
 the canned `usb_hid` exit + `usb_host` stall the component emits a single QR —
 `diag QR ready: failures=2 raw=54 modules=37 (fmt v2)` with `build_info` opted
 in, and `raw=42 modules=33` (version field omitted) with it default-off and the
-route absent, confirming the optional-ROM path is hang-proof. AC-1/AC-4/AC-5
+route absent, confirming the optional-ROM path is hang-proof. AC-3 was verified
+visually and by decode: a QR scanned from the framebuffer screendump
+round-trips to the exact 54-byte bundle, and every field (envelope, both
+failure name/codes, PCI USB-controller `8086:1c26`, USB device `05ac:0252`,
+`build_info` `test-26.05`) matches the canned input. (Decoder note: a byte-mode
+QR comes back UTF-8-wrapped from zbar — reverse with
+`decode('utf-8').encode('latin-1')` to recover the raw bytes.) AC-1/AC-4/AC-5
 remain to be scripted as automated regressions.
 
 ## 13. Dependencies
