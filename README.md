@@ -201,9 +201,18 @@ controllers, and two USB devices. `qr_diag` appears inside a titled window
 exactly as it does in production Sculpt. Scanning the QR with a phone opens
 a pre-filled mail draft (`mailto:` mode).
 
-**Download a pre-built ISO from CI** — every push to `main` uploads
-`qr_diag_demo.iso` as a GitHub Actions artifact (`qr_diag_demo-iso`,
-retained 30 days):
+**Pre-built ISO in the repo** — `iso/qr_diag_demo.iso` is committed directly,
+no CI required:
+
+```sh
+git clone https://github.com/mentalgear/genode-qr-error-component
+cd genode-qr-error-component
+# QEMU (display window opens; QR appears after ~5 s)
+qemu-system-x86_64 -m 512 -cdrom iso/qr_diag_demo.iso -serial stdio -no-reboot
+```
+
+**Or download the latest build from CI** — every push to `main` also uploads
+the ISO as a GitHub Actions artifact (`qr_diag_demo-iso`, retained 30 days):
 
 1. Go to **Actions → build-and-test → latest run** on this repository.
 2. Download **qr_diag_demo-iso** from the Artifacts section.

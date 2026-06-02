@@ -45,6 +45,12 @@ jobs:
       # ------------------------------------------------------------------ #
       # 2. Genode toolchain (prebuilt, ~200 MB)                             #
       # ------------------------------------------------------------------ #
+
+      # actions/cache restores as the runner user; /usr/local is root-owned
+      # by default, so pre-create the directory with the right owner.
+      - name: Prepare toolchain directory
+        run: sudo mkdir -p /usr/local/genode && sudo chown "$USER" /usr/local/genode
+
       - name: Cache Genode toolchain
         id: cache-toolchain
         uses: actions/cache@v4
@@ -91,20 +97,16 @@ jobs:
       # ------------------------------------------------------------------ #
       - name: Create build directory
         run: |
-          cd ~/genode
-          ./tool/create_builddir x86_64
+          # The Genode sources cache includes the build dir if it was created
+          # in a prior run; create_builddir fails if it already exists.
+          if [ ! -d ~/genode/build/x86_64 ]; then
+            cd ~/genode && ./tool/create_builddir x86_64
+          fi
 
-          # create_builddir already emits BOARD_RUN_OPT(pc) = $(QEMU_RUN_OPT)
-          # and RUN_OPT += --include boot_dir/$(KERNEL), so passing
-          # KERNEL=hw BOARD=pc to make resolves to the correct QEMU module set
-          # automatically -- no manual RUN_OPT override needed or wanted.
-          #
-          # All required components (timer, nitpicker, dynamic_rom, report_rom,
-          # boot_fb) are in repos/os, which create_builddir already enables.
-          # The only thing missing from the default config is repos/world.
+          # Enable repos/world (contains qr_diag + log_buf).
           sed -i \
             's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
-            build/x86_64/etc/build.conf
+            ~/genode/build/x86_64/etc/build.conf
 
       # ------------------------------------------------------------------ #
       # 6. Compile-only smoke test (fastest feedback on API breakage)       #
@@ -205,6 +207,9 @@ jobs:
             qemu-system-x86 \
             wget curl ca-certificates gnat gnupg
 
+      - name: Prepare toolchain directory
+        run: sudo mkdir -p /usr/local/genode && sudo chown "$USER" /usr/local/genode
+
       - name: Cache Genode toolchain
         id: cache-toolchain
         uses: actions/cache@v4
@@ -263,11 +268,12 @@ jobs:
 
       - name: Create build directory
         run: |
-          cd ~/genode
-          ./tool/create_builddir x86_64
+          if [ ! -d ~/genode/build/x86_64 ]; then
+            cd ~/genode && ./tool/create_builddir x86_64
+          fi
           sed -i \
             's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
-            build/x86_64/etc/build.conf
+            ~/genode/build/x86_64/etc/build.conf
 
       - name: Build Sculpt OS image with qr_diag
         run: |
