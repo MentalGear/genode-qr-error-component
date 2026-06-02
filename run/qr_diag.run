@@ -1,0 +1,158 @@
+# qr_diag.run -- boot qr_diag under QEMU with CANNED diagnostic reports.
+#
+# Architecture (M1, Genode 26.05): qr_diag is a standalone full-screen widget.
+#   - Gui session is routed DIRECTLY to nitpicker. qr_diag is a non-interactive
+#     diagnostic that owns the whole screen in an error condition -- it shares
+#     space with nothing and needs no window decoration, so the wm +
+#     window_layouter + decorator stack would be dead weight here. (On a real
+#     Sculpt install the component runs as a runtime child of Sculpt's own wm,
+#     which already supplies a decorator; that path is validated on hardware,
+#     not in this minimal harness.)
+#   - Instruction text and QR matrix are both rendered directly into the
+#     framebuffer via Tff_font+Text_painter (no separate menu_view needed).
+#   - Display pipeline (26.05): nitpicker provides Capture; boot_fb is a
+#     Capture client that reads the composed scene and writes to the GPU.
+#
+# Build + run on Linux:   make run/qr_diag KERNEL=hw BOARD=pc
+# Image only (for macOS):  ... RUN_OPT="--include image/iso"
+#
+# Testing: see DEBUGGING_NOTES.md "Running the tests". For automation, replace
+# 'run_genode_until forever' with 'run_genode_until {diag QR ready.*\n} 120'.
+
+build {
+	core init timer lib/ld
+	server/dynamic_rom
+	server/report_rom
+	server/nitpicker
+	driver/framebuffer/boot
+	app/qr_diag
+}
+
+create_boot_directory
+
+install_config {
+<config verbose="no">
+	<parent-provides>
+		<service name="ROM"/>  <service name="PD"/>   <service name="RM"/>
+		<service name="CPU"/>  <service name="LOG"/>  <service name="IRQ"/>
+		<service name="IO_MEM"/> <service name="IO_PORT"/>
+	</parent-provides>
+	<default-route> <any-service> <parent/> <any-child/> </any-service> </default-route>
+	<default caps="120"/>
+
+	<start name="timer" ram="2M">
+		<provides><service name="Timer"/></provides>
+	</start>
+
+	<!-- nitpicker: GUI compositor; provides Gui (to qr_diag) and Capture (to boot_fb) -->
+	<start name="nitpicker" caps="200" ram="8M">
+		<provides> <service name="Gui"/> <service name="Capture"/> </provides>
+		<config>
+			<capture/>
+			<report pointer="no"/>
+			<domain name="default" layer="2" content="client" label="no"/>
+			<default-policy domain="default"/>
+		</config>
+		<route>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<!-- boot_fb: Capture client in 26.05; reads compositor output, writes to GPU.
+	     It opens an Expanding_reporter for "connectors" at startup, so a Report
+	     sink is mandatory (a denied Report session would sleep_forever). -->
+	<start name="fb" caps="120" ram="16M">
+		<binary name="boot_fb"/>
+		<route>
+			<service name="Capture"> <child name="nitpicker"/>  </service>
+			<service name="Report">  <child name="report_rom"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<!-- report_rom: sole purpose here is to sink boot_fb's connectors report -->
+	<start name="report_rom" caps="200" ram="4M">
+		<provides>
+			<service name="Report"/>
+			<service name="ROM"/>
+		</provides>
+		<config verbose="no">
+			<policy label="fb -> connectors" report="fb -> connectors"/>
+		</config>
+	</start>
+
+	<!-- CANNED diagnostic reports: healthy briefly, then usb_hid "exits".
+
+	     NB: every <rom> sequence MUST end with a <sleep>. dynamic_rom's
+	     _execute_steps_until_sleep() runs steps in a loop that wraps with
+	     'idx % num_sub_nodes' and only parks on a <sleep> (EXEC_BLOCK); a
+	     sequence of pure <inline> steps therefore re-emits forever, pinning
+	     dynamic_rom's entrypoint and starving every later ROM-session open
+	     (this was the original startup hang). The long sleeps below park the
+	     static ROMs after their single emission. -->
+	<start name="dynamic_rom" caps="200" ram="4M">
+		<provides> <service name="ROM"/> </provides>
+		<config verbose="no">
+			<rom name="state">
+				<inline> <state> <child name="nitpicker" binary="nitpicker"/> </state> </inline>
+				<sleep milliseconds="200"/>
+				<inline> <state>
+					<child name="usb_hid"  binary="usb_hid"  exited="1"/>
+					<child name="usb_host" binary="usb_host" state="incomplete"/>
+				</state> </inline>
+				<sleep milliseconds="600000"/>
+			</rom>
+			<!-- real platform driver format (device.cc): vendor_id/device_id
+			     and packed 24-bit class are all attributes of <pci-config>. -->
+			<rom name="pci">
+				<inline> <devices>
+					<device>
+						<pci-config vendor_id="0x8086" device_id="0x1c26"
+						            class="0x0c0320"/>   <!-- EHCI USB -->
+					</device>
+				</devices> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+			<rom name="usb_devices">
+				<inline> <devices>
+					<device vendor_id="0x05ac" product_id="0x0252" class="0x03"/> <!-- Wellspring5A trackpad -->
+				</devices> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+			<rom name="build_info">
+				<inline> <build_info version="test-26.05"/> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+		</config>
+	</start>
+
+	<start name="qr_diag" caps="200" ram="8M">
+		<!-- encode_mode="mailto": encodes a mailto: link so scanning the QR
+		     opens the phone mail app pre-filled with the diagnostic text.
+		     mailto_to is required -- iOS Camera shows "Add to Contact" instead
+		     of opening Mail when the recipient is absent from the URL.
+		     Needs version_cap="25" ecc="L": URL body is ~200 bytes vs ~54 for
+		     binary mode. -->
+		<config version_cap="25" module_px="4" ecc="L" debounce_ms="500"
+		        report_build_info="yes" encode_mode="mailto"
+		        mailto_to="diagnostics@example.com">
+		</config>
+		<route>
+			<service name="ROM" label="state">        <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="pci">          <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="usb_devices">  <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="build_info">   <child name="dynamic_rom"/> </service>
+			<service name="Gui">   <child name="nitpicker"/> </service>
+			<service name="Timer"> <child name="timer"/>     </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+</config>
+}
+
+build_boot_image [build_artifacts]
+
+append qemu_args " -m 512 -serial stdio "
+append qemu_args " -device qemu-xhci -device usb-tablet "   ;# exercise usb_hid path
+
+run_genode_until forever

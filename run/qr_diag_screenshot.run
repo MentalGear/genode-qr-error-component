@@ -1,0 +1,125 @@
+# qr_diag_screenshot.run -- mailto mode + log_buf for visual screenshot capture.
+# encode_mode="mailto" version_cap="25" ecc="L" report_log="yes"
+# Build ISO only:
+#   make -C build/x86_64 run/qr_diag_screenshot KERNEL=hw BOARD=pc \
+#        RUN_OPT="--include boot_dir/hw --include image/iso"
+
+build {
+	core init timer lib/ld
+	server/dynamic_rom
+	server/report_rom
+	server/log_buf
+	server/nitpicker
+	driver/framebuffer/boot
+	app/qr_diag
+}
+
+create_boot_directory
+
+install_config {
+<config verbose="no">
+	<parent-provides>
+		<service name="ROM"/>  <service name="PD"/>   <service name="RM"/>
+		<service name="CPU"/>  <service name="LOG"/>  <service name="IRQ"/>
+		<service name="IO_MEM"/> <service name="IO_PORT"/>
+	</parent-provides>
+	<default-route> <any-service> <parent/> <any-child/> </any-service> </default-route>
+	<default caps="120"/>
+
+	<start name="timer" ram="2M">
+		<provides><service name="Timer"/></provides>
+	</start>
+
+	<start name="nitpicker" caps="200" ram="8M">
+		<provides> <service name="Gui"/> <service name="Capture"/> </provides>
+		<config>
+			<capture/>
+			<report pointer="no"/>
+			<domain name="default" layer="2" content="client" label="no"/>
+			<default-policy domain="default"/>
+		</config>
+		<route> <any-service> <parent/> <any-child/> </any-service> </route>
+	</start>
+
+	<start name="fb" caps="120" ram="16M">
+		<binary name="boot_fb"/>
+		<route>
+			<service name="Capture"> <child name="nitpicker"/>  </service>
+			<service name="Report">  <child name="report_rom"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<start name="report_rom" caps="200" ram="4M">
+		<provides> <service name="Report"/> <service name="ROM"/> </provides>
+		<config verbose="no">
+			<policy label="fb -> connectors"  report="fb -> connectors"/>
+			<policy label="qr_diag -> log"    report="log_buf -> log"/>
+		</config>
+	</start>
+
+	<start name="log_buf" caps="200" ram="4M">
+		<provides> <service name="LOG"/> </provides>
+		<route>
+			<service name="Report"> <child name="report_rom"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<start name="dynamic_rom" caps="200" ram="4M">
+		<provides> <service name="ROM"/> </provides>
+		<config verbose="yes">
+			<rom name="state">
+				<inline> <state>
+					<child name="usb_hid" binary="usb_hid" exited="1"/>
+					<child name="usb_host" binary="usb_host" state="incomplete"/>
+				</state> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+			<rom name="pci">
+				<inline> <devices>
+					<device>
+						<pci-config vendor_id="0x8086" device_id="0x1c26"
+						            class="0x0c0320"/>
+					</device>
+				</devices> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+			<rom name="usb_devices">
+				<inline> <devices>
+					<device vendor_id="0x05ac" product_id="0x0252" class="0x03"/>
+				</devices> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+		</config>
+		<route>
+			<service name="LOG"> <child name="log_buf"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<start name="qr_diag" caps="200" ram="8M">
+		<config encode_mode="mailto"
+		        mailto_to="support@example.com"
+		        version_cap="25"
+		        ecc="L"
+		        debounce_ms="500"
+		        report_log="yes"/>
+		<route>
+			<service name="ROM" label="state">       <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="pci">         <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="usb_devices"> <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="log">         <child name="report_rom"/>  </service>
+			<service name="Gui">   <child name="nitpicker"/> </service>
+			<service name="Timer"> <child name="timer"/>     </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+</config>
+}
+
+build_boot_image [build_artifacts]
+
+append qemu_args " -m 512 -serial stdio "
+
+run_genode_until {diag QR ready.*\n} 30

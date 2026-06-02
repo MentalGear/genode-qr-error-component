@@ -1,0 +1,24 @@
+# Sculpt 26.05 for PC with qr_diag auto-loaded.
+# Build with:
+#   make -C build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
+#        RUN_OPT="--include boot_dir/hw --include image/iso"
+# The ISO lands at: build/x86_64/var/run/sculpt_qr.iso
+
+# ---- same as default-pc.sculpt ----
+platform: pc
+system:   pc
+gpu:      intel
+
+# qr_diag is built from source (not from depot)
+build: app/qr_diag
+
+import: pkg/sculpt_drivers-pc
+
+option: download_debug_info black_hole trace_logger
+option: audio mixer system_clock acpi_support recall_fs touchpad
+option: log_view
+option: qr_diag
+
+depot: genodelabs alex-ab chelmuth cnuke cproc jschlatow nfeske skalk ssumpf
+
+presets: empty nano3d window_manager falkon_web_browser goa_testbed

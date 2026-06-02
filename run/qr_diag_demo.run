@@ -1,0 +1,271 @@
+# qr_diag_demo.run -- CI smoke-test ISO with canned failures
+#
+# Three failures are injected after 5 s (USB driver, NIC driver, audio stuck)
+# to guarantee the QR renders and the run exits 0.  qr_diag connects directly
+# to nitpicker and centres itself on screen.  Two
+# PCI USB host controllers and two USB devices.  The QR encodes as mailto: so
+# scanning with a phone opens a pre-filled mail draft.
+#
+# Build ISO for QEMU or real hardware:
+#   make -C build/x86_64 run/qr_diag_demo KERNEL=hw BOARD=pc \
+#        RUN_OPT="--include boot_dir/hw --include image/iso"
+#   # ISO lands at: build/x86_64/var/run/qr_diag_demo.iso
+#
+# Run directly in QEMU (opens a display window):
+#   make -C build/x86_64 run/qr_diag_demo KERNEL=hw BOARD=pc
+
+assert {[have_board pc]}
+
+build {
+	core init timer lib/ld
+	server/nitpicker
+	server/report_rom
+	server/dynamic_rom
+	server/log_buf
+	server/wm
+	app/window_layouter
+	app/decorator
+	driver/framebuffer/boot
+	app/qr_diag
+}
+
+create_boot_directory
+
+install_config {
+config | verbose: no
++ parent-provides
+  + service ROM
+  + service PD
+  + service RM
+  + service CPU
+  + service LOG
+  + service IRQ
+  + service IO_MEM
+  + service IO_PORT
++ default-route
+  + any-service
+    + parent
+    + any-child
++ default | caps: 120
+
++ start timer | ram: 2M
+  + provides | + service Timer
+
++ start nitpicker | caps: 250 | ram: 8M
+  + provides
+    + service Gui
+    + service Capture
+  + config
+    + capture
+    + domain | name: default | layer: 2 | content: client | label: no | hover: always
+    + default-policy | domain: default
+  + route
+    + any-service
+      + parent
+      + any-child
+
++ start fb | caps: 120 | ram: 16M
+  + binary boot_fb
+  + route
+    + service Capture | + child nitpicker
+    + service Report  | + child report_rom
+    + any-service
+      + parent
+      + any-child
+
++ start report_rom | caps: 100 | ram: 4M
+  + provides
+    + service Report
+    + service ROM
+  + config | verbose: no
+    + policy | label: fb -> connectors | report: fb -> connectors
+    + policy | label: qr_diag -> log   | report: log_buf -> log
+  + route
+    + service LOG | + parent
+    + service PD  | + parent
+    + service CPU | + parent
+    + service ROM | + parent
+
++ start log_buf | caps: 200 | ram: 4M
+  + provides | + service LOG
+  + route
+    + service Report | + child report_rom
+    + any-service
+      + parent
+      + any-child
+
++ start dynamic_rom | caps: 200 | ram: 4M
+  + provides | + service ROM
+  + config | verbose: no
+    + rom | name: state
+    | + sleep | milliseconds: 5000
+    | + inline
+    |   + state
+    |     + child | name: usb_drv   | binary: usb_drv   | exited: 1
+    |     + child | name: nic_drv   | binary: nic_drv   | exited: 1
+    |     + child | name: audio_drv | binary: audio_drv | state: incomplete
+    | + sleep | milliseconds: 999999999
+    + rom | name: pci
+    | + inline
+    |   + devices
+    |     + device
+    |       + pci-config | vendor_id: 0x8086 | device_id: 0x1c26 | class: 0x0c0320
+    |     + device
+    |       + pci-config | vendor_id: 0x8086 | device_id: 0x1e31 | class: 0x0c0330
+    | + sleep | milliseconds: 999999999
+    + rom | name: usb_devices
+    | + inline
+    |   + devices
+    |     + device | vendor_id: 0x05ac | product_id: 0x0252 | class: 0x03
+    |     + device | vendor_id: 0x045e | product_id: 0x0040 | class: 0x03
+    | + sleep | milliseconds: 999999999
+  + route
+    + service LOG | + child log_buf
+    + any-service
+      + parent
+      + any-child
+
++ start wm_init | caps: 1500 | ram: 64M
+  + binary init
+  + provides
+    + service Gui
+    + service Report
+    + service ROM
+  + config
+    + parent-provides
+      + service ROM
+      + service PD
+      + service RM
+      + service CPU
+      + service LOG
+      + service Gui
+      + service Timer
+      + service Report
+    + default-route
+      + any-service
+        + parent
+        + any-child
+    + service Gui    | + default-policy | + child wm
+    + service Report | + default-policy | + child wm
+    + service ROM    | + default-policy | + child wm
+    + start report_rom_wm | caps: 100 | ram: 4M
+      + binary report_rom
+      + provides
+        + service Report
+        + service ROM
+      + config
+        + policy | label: layouter -> window_list       | report: wm -> window_list
+        + policy | label: layouter -> focus_request     | report: wm -> focus_request
+        + policy | label: layouter -> rules             | report: layouter -> rules
+        + policy | label: decorator -> window_layout    | report: layouter -> window_layout
+        + policy | label: wm -> resize_request          | report: layouter -> resize_request
+        + policy | label: decorator -> pointer          | report: wm -> pointer
+        + policy | label: layouter -> hover             | report: decorator -> hover
+        + policy | label: layouter -> decorator_margins | report: decorator -> decorator_margins
+        + policy | label: wm -> focus                   | report: layouter -> focus
+      + route
+        + any-service
+          + parent
+          + any-child
+    + start wm | caps: 200 | ram: 3M
+      + provides
+        + service Gui
+        + service Report
+        + service ROM
+      + config
+        + policy | label_prefix: decorator | role: decorator
+        + policy | label_prefix: layouter  | role: layouter
+        + default-policy
+      + route
+        + service ROM    | label: resize_request | + child report_rom_wm
+        + service ROM    | label: focus          | + child report_rom_wm
+        + service Report | label_last: shape     | + parent
+        + service Report | label_last: clipboard | + parent
+        + service ROM    | label_last: clipboard | + parent
+        + service Report                         | + child report_rom_wm
+        + any-service
+          + parent
+          + any-child
+    + start layouter | caps: 120 | ram: 4M
+      + binary window_layouter
+      + config | rules: rom
+        + report | rules: yes
+        + rules
+          + assign | label_prefix: | target: screen_1 | xpos: any | ypos: any
+      + route
+        + service ROM | label: window_list       | + child report_rom_wm
+        + service ROM | label: focus_request     | + child report_rom_wm
+        + service ROM | label: hover             | + child report_rom_wm
+        + service ROM | label: decorator_margins | + child report_rom_wm
+        + service ROM | label: rules             | + child report_rom_wm
+        + service Report                         | + child report_rom_wm
+        + service Gui                            | + child wm
+        + any-service
+          + parent
+          + any-child
+    + start decorator | caps: 500 | ram: 24M
+      + binary init
+      + config
+        + parent-provides
+          + service ROM
+          + service PD
+          + service RM
+          + service CPU
+          + service LOG
+          + service Gui
+          + service Timer
+          + service Report
+        + default-route
+          + any-service
+            + parent
+            + any-child
+        + start decorator | caps: 200 | ram: 20M
+          + config
+            + controls
+              + maximizer
+              + title
+            + default-policy
+          + route
+            + service ROM    | label: window_layout     | + parent | label: window_layout
+            + service ROM    | label: pointer           | + parent | label: pointer
+            + service Report | label: decorator_margins | + parent | label: decorator_margins
+            + service Report | label: hover             | + parent | label: hover
+            + any-service
+              + parent
+              + any-child
+      + route
+        + service ROM    | label: window_layout     | + child report_rom_wm
+        + service ROM    | label: pointer           | + child report_rom_wm
+        + service Report | label: decorator_margins | + child report_rom_wm
+        + service Report | label: hover             | + child report_rom_wm
+        + service Gui                               | + child wm
+        + any-service
+          + parent
+          + any-child
+  + route
+    + service Gui | + child nitpicker
+    + any-service
+      + parent
+      + any-child
+
++ start qr_diag | caps: 200 | ram: 8M
+  + config | encode_mode: mailto | mailto_to: support@example.com
+           | version_cap: 25 | ecc: L | debounce_ms: 500 | report_log: yes
+  + route
+    + service ROM | label: state       | + child dynamic_rom
+    + service ROM | label: pci         | + child dynamic_rom
+    + service ROM | label: usb_devices | + child dynamic_rom
+    + service ROM | label: log         | + child report_rom
+    + service Gui   | + child nitpicker
+    + service Timer | + child timer
+    + any-service
+      + parent
+      + any-child
+-
+}
+
+build_boot_image [build_artifacts]
+
+append qemu_args " -m 512 -serial stdio "
+
+run_genode_until {diag QR ready.*\n} 60
