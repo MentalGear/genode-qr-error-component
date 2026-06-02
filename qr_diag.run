@@ -125,8 +125,12 @@ install_config {
 	</start>
 
 	<start name="qr_diag" caps="200" ram="8M">
-		<config version_cap="10" module_px="6" ecc="Q" debounce_ms="500"
-		        report_build_info="yes">
+		<!-- encode_mode="url": encodes a mailto: link so scanning the QR opens
+		     the phone mail app pre-filled with the diagnostic text.
+		     Needs version_cap="25" ecc="L" because the URL body is ~200 bytes
+		     (binary mode only needs ~54 bytes at v10 ECC-Q). -->
+		<config version_cap="25" module_px="4" ecc="L" debounce_ms="500"
+		        report_build_info="yes" encode_mode="url">
 		</config>
 		<route>
 			<service name="ROM" label="state">        <child name="dynamic_rom"/> </service>

@@ -111,11 +111,15 @@ struct Qr_diag::Main
 		Genode::uint64_t debounce_us = 750000;  /* settle a failure cascade */
 		qrcodegen_Ecc  ecc         = qrcodegen_Ecc_QUARTILE;
 		bool report_build_info = false;         /* opt-in: see build_info note */
+		bool url_mode = false;                  /* test mode: see encode_mode note */
 	} _cfg { };
 
 	/* Compile-time ceiling that sizes the qrcodegen buffers; runtime
 	 * version_cap must stay <= this. */
-	static constexpr int VERSION_CEIL = 15;
+	/* Binary mode works well at v12-15. URL mode (mailto: body ~200 bytes)
+	 * needs v20+ at ECC-L, so the ceiling is raised to 25. The extra buffer
+	 * space (~5 KB in BSS) is negligible for an 8 MB component. */
+	static constexpr int VERSION_CEIL = 25;
 
 	/* ---- mandatory reports ---- */
 	Attached_rom_dataspace _state_rom { _env, "state"       };
@@ -147,6 +151,14 @@ struct Qr_diag::Main
 	static constexpr Genode::size_t QR_BUF = qrcodegen_BUFFER_LEN_FOR_VERSION(VERSION_CEIL);
 	unsigned char _qr [QR_BUF];
 	unsigned char _tmp[QR_BUF];
+
+	/* url-mode scratch: a NUL-terminated 'data:text/html;base64,...' string and
+	 * the human-readable summary it is built from. Must stay < QR_BUF so
+	 * qrcodegen_encodeText can stage it in _tmp. */
+	static constexpr Genode::size_t URL_MAX = QR_BUF - 1;
+	char _url[URL_MAX + 1];
+	struct Lines { static constexpr unsigned MAX = 8; String<64> l[MAX]; unsigned n = 0;
+	               void add(String<64> const &s) { if (n < MAX) l[n++] = s; } };
 
 	Signal_handler<Main> _config_handler { _env.ep(), *this, &Main::_handle_config };
 	Signal_handler<Main> _state_handler  { _env.ep(), *this, &Main::_handle_state  };
@@ -202,6 +214,7 @@ struct Qr_diag::Main
 		_cfg.debounce_us = c.attribute_value("debounce_ms",
 		                       (Genode::uint64_t)(_cfg.debounce_us/1000)) * 1000;
 		_cfg.report_build_info = c.attribute_value("report_build_info", false);
+		_cfg.url_mode = c.attribute_value("encode_mode", String<8>("binary")) == "url";
 		String<4> const e = c.attribute_value("ecc", String<4>("Q"));
 		if      (e == "L") _cfg.ecc = qrcodegen_Ecc_LOW;
 		else if (e == "M") _cfg.ecc = qrcodegen_Ecc_MEDIUM;
@@ -301,6 +314,90 @@ struct Qr_diag::Main
 		                              qrcodegen_Mask_AUTO, true);
 	}
 
+	/* =====================================================================
+	 * URL TEST MODE (encode_mode="url")
+	 *
+	 * Encodes a mailto: URL with the diagnostic summary in the body.
+	 * Scanning opens the phone's mail app pre-filled with the report --
+	 * no server, no app, pure RFC 6068. This makes the QR scannable and
+	 * human-verifiable from the emulated display. Needs a higher version_cap
+	 * than binary mode (~200 bytes vs ~54): set version_cap="25" ecc="L".
+	 * ===================================================================== */
+
+	/* Human-readable summary lines; reused for the mailto: body and the
+	 * on-screen text header. */
+	void _build_summary(Lines &L)
+	{
+		L.add("qr_diag diagnostic report");
+		if (_ver_rom.constructed()) {
+			String<48> const v = _ver_rom->node().attribute_value("version", String<48>());
+			if (v.length() > 1) L.add(String<64>("build: ", v));
+		}
+		Genode::uint64_t const up = _timer.curr_time().trunc_to_plain_ms().value;
+		L.add(String<64>("uptime: ", up, " ms"));
+		_for_each_failure(_state_rom.node(), [&] (Failure const &f) {
+			L.add(String<64>("FAIL ", f.name, " (exit ", f.code, ")")); });
+		_pci_rom.node().for_each_sub_node("device", [&] (Node const &d) {
+			bool usb = false;
+			d.for_each_sub_node("pci-config", [&] (Node const &c) {
+				unsigned const cls = c.attribute_value("class", 0U);
+				unsigned const sub = c.attribute_value("subclass", 0U);
+				if (sub) { if (cls == 0x0c && sub == 0x03) usb = true; }
+				else     { if ((cls >> 8) == 0x0c03) usb = true; } });
+			if (usb) L.add(String<64>("pci-usb ", Hex(d.attribute_value("vendor_id", 0U)),
+			                          ":", Hex(d.attribute_value("device_id", 0U)))); });
+		_usb_rom.node().for_each_sub_node("device", [&] (Node const &d) {
+			L.add(String<64>("usb ", Hex(d.attribute_value("vendor_id", 0U)),
+			                 ":", Hex(d.attribute_value("product_id", 0U)),
+			                 " cls ", Hex(d.attribute_value("class", 0U)))); });
+	}
+
+	/* Build 'mailto:?subject=...&body=<percent-encoded lines>' into _url.
+	 * Uses + for space and %0A for newlines (RFC 6068 §2).
+	 * Returns the URL length, or 0 on overflow. */
+	Genode::size_t _build_url()
+	{
+		static char const H[] = "0123456789ABCDEF";
+		Lines L; _build_summary(L);
+		Genode::size_t o = 0;
+
+		auto put = [&] (char const *s) {
+			while (*s && o < URL_MAX) _url[o++] = *s++; };
+		auto pct = [&] (char const *s) {
+			while (*s && o + 3 <= URL_MAX) {
+				unsigned char c = (unsigned char)*s++;
+				if ((c>='A'&&c<='Z')||(c>='a'&&c<='z')||
+				    (c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c=='~')
+					{ _url[o++] = (char)c; }
+				else if (c == ' ') { _url[o++] = '+'; }
+				else { _url[o++]='%'; _url[o++]=H[c>>4]; _url[o++]=H[c&0xf]; }
+			}
+		};
+
+		put("mailto:?subject=Genode+diagnostic+report&body=");
+		for (unsigned i = 0; i < L.n; i++) {
+			if (i > 0) put("%0A");
+			pct(L.l[i].string());
+		}
+		if (o >= URL_MAX) return 0;
+		_url[o] = '\0';
+		return o;
+	}
+
+	Genode::size_t _url_len = 0;
+
+	/* encodeBinary (not encodeText) avoids a libc strlen dependency in the
+	 * libc-free build; byte-mode QR is equally scannable for URL content.
+	 * encodeBinary overwrites _url as scratch, so length is saved first. */
+	bool _encode_url()
+	{
+		_url_len = _build_url();
+		if (_url_len == 0 || _url_len > QR_BUF) return false;
+		return qrcodegen_encodeBinary((unsigned char *)_url, _url_len, _qr, _cfg.ecc,
+		                              qrcodegen_VERSION_MIN, (int)_cfg.version_cap,
+		                              qrcodegen_Mask_AUTO, true);
+	}
+
 	/* ---- debounced trigger: only on a real, changed failure (#5) ---- */
 	void _handle_state()
 	{
@@ -325,27 +422,45 @@ struct Qr_diag::Main
 
 	void _render_now(Genode::Duration)
 	{
+		/* recovered during debounce? (cheap re-check before doing work) */
+		{ unsigned n = 0; (void)_for_each_failure(_state_rom.node(),
+			[&] (Failure const &) { n++; }); if (n == 0) return; }
+
+		Lines header;
 		unsigned n = 0;
-		Genode::size_t raw_len = _pack(false, n);
-		if (n == 0) return;                         /* recovered during debounce */
+		Genode::size_t raw_len = 0;
+		bool ok;
 
-		bool ok = _encode(raw_len);
-
-		if (!ok) {                                  /* graceful degradation (#3) */
-			raw_len = _pack(true, n);               /* drop device list */
+		if (_cfg.url_mode) {
+			ok = _encode_url();
+			if (!ok) {
+				warning("data URL exceeds version-", _cfg.version_cap,
+				        " QR -- raise version_cap or lower ecc");
+				return;
+			}
+			_build_summary(header);             /* show the same text on screen */
+			raw_len = _url_len;                 /* _url was overwritten by encodeBinary */
+		} else {
+			raw_len = _pack(false, n);
+			if (n == 0) return;
 			ok = _encode(raw_len);
-		}
-		if (!ok) {
-			warning("diagnostic payload exceeds version-", _cfg.version_cap,
-			        " QR even when minimal -- increase version_cap");
-			return;
+			if (!ok) {                          /* graceful degradation (#3) */
+				raw_len = _pack(true, n);       /* drop device list */
+				ok = _encode(raw_len);
+			}
+			if (!ok) {
+				warning("diagnostic payload exceeds version-", _cfg.version_cap,
+				        " QR even when minimal -- increase version_cap");
+				return;
+			}
+			header.add("An error occurred - scan QR code to report");
 		}
 
-		_render(qrcodegen_getSize(_qr));
+		_render(qrcodegen_getSize(_qr), header);
 
-		log("diag QR ready: failures=", n, " raw=", raw_len,
-		    " modules=", qrcodegen_getSize(_qr),
-		    " (fmt v", (int)FORMAT_VER, ")");
+		log("diag QR ready: ", _cfg.url_mode ? "url" : "binary",
+		    " bytes=", raw_len, " modules=", qrcodegen_getSize(_qr),
+		    _cfg.url_mode ? "" : " (fmt v2)");
 	}
 
 	/* =====================================================================
@@ -353,21 +468,25 @@ struct Qr_diag::Main
 	 * via Tff_font+Text_painter above the QR matrix; both in the same
 	 * framebuffer so no separate menu_view is needed (FR-10, NFR-1).
 	 * ===================================================================== */
-	void _render(int modules)
-	{
-		static char const *const msg =
-		    "An error occurred - scan QR code to report";
+	int _text_w(char const *s) const {
+		return (int)(_font.string_width(Genode::Utf8_ptr(s)).value >> 8); }
 
+	void _render(int modules, Lines const &header)
+	{
 		int const s     = (int)_cfg.scale;
 		int const q     = (int)_cfg.quiet;
 		int const qr_px = (modules + 2*q) * s;
 
 		int const font_h = (int)_font.height();
 		int const pad    = 8;
-		int const msg_w  = (int)(
-		    _font.string_width(Genode::Utf8_ptr(msg)).value >> 8);
-		int const w = max(qr_px, msg_w + 2*pad);
-		int const h = pad + font_h + pad + qr_px;
+
+		/* width must fit the QR and the widest header line */
+		int text_w = 0;
+		for (unsigned i = 0; i < header.n; i++)
+			text_w = max(text_w, _text_w(header.l[i].string()));
+		int const text_h = pad + (int)header.n * font_h + pad;
+		int const w = max(qr_px, text_w + 2*pad);
+		int const h = text_h + qr_px;
 
 		if (qr_px != _last_px) {
 			_view.destruct();
@@ -385,22 +504,27 @@ struct Qr_diag::Main
 
 		Pixel_rgb888 *const pixels = _fb->local_addr<Pixel_rgb888>();
 		Pixel_rgb888  const white(255, 255, 255);
-		Pixel_rgb888  const black(0,   0,   0  );
 
 		/* fill window white */
 		for (int i = 0; i < w * h; i++) pixels[i] = white;
 
-		/* instruction text, horizontally centered */
+		/* header text lines, each horizontally centered */
 		{
 			Genode::Surface<Pixel_rgb888> surface(pixels, Gui::Area(w, h));
-			Text_painter::paint(surface,
-			    Text_painter::Position((w - msg_w) / 2, pad),
-			    _font, Genode::Color::black(), msg);
+			for (unsigned i = 0; i < header.n; i++) {
+				char const *line = header.l[i].string();
+				Text_painter::paint(surface,
+				    Text_painter::Position((w - _text_w(line)) / 2,
+				                           pad + (int)i * font_h),
+				    _font, Genode::Color::black(), line);
+			}
 		}
+
+		Pixel_rgb888 const black(0, 0, 0);
 
 		/* QR matrix, centered horizontally, below the text */
 		int const qr_x0 = (w - qr_px) / 2;
-		int const qr_y0 = pad + font_h + pad;
+		int const qr_y0 = text_h;
 		for (int y = 0; y < qr_px; y++)
 			for (int x = 0; x < qr_px; x++) {
 				int const mx = x/s - q, my = y/s - q;
