@@ -1,4 +1,4 @@
-# Sculpt 26.05 for PC with qr_diag auto-loaded.
+# Sculpt 26.04 for PC with qr_diag auto-loaded.
 # Build with:
 #   make -C build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
 #        RUN_OPT="--include boot_dir/hw --include image/iso"
@@ -21,4 +21,3 @@ option: qr_diag
 
 depot: genodelabs alex-ab chelmuth cnuke cproc jschlatow nfeske skalk ssumpf
 
-presets: empty nano3d window_manager falkon_web_browser goa_testbed

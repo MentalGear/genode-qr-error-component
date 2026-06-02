@@ -222,11 +222,14 @@ jobs:
   # ------------------------------------------------------------------ #
   # Sculpt OS image — only when explicitly requested via workflow_dispatch
   # (downloads ~300 MB of Sculpt depot packages; ~60-90 min build time)
+  # Also runs automatically on push to the feature branch for CI verification.
   # ------------------------------------------------------------------ #
   sculpt-image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true'
+    timeout-minutes: 300
+    if: >
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/claude/modest-knuth-mvbNj')
 
     steps:
       - uses: actions/checkout@v4
@@ -259,28 +262,31 @@ jobs:
                -O /tmp/tc.tar.xz
           sudo tar xPf /tmp/tc.tar.xz
 
+      # sculpt-26.04 is the last *published* Sculpt OS image tag.  Its depot
+      # archives (pkg/sculpt, bin/x86_64/acpica, …) are all available at
+      # depot.genode.org — unlike the 26.05 framework tag whose versions are
+      # ~1 week newer than the newest published archive (2026-05-27 vs 2026-05-19).
       - name: Cache Genode sources
         id: cache-genode
         uses: actions/cache@v4
         with:
           path: ~/genode
-          key: genode-src-26.05
+          key: genode-src-sculpt-26.04
 
       - name: Clone Genode sources
         if: steps.cache-genode.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch 26.05 \
+          git clone --depth 1 --branch sculpt-26.04 \
             https://codeberg.org/genodelabs/genode.git ~/genode
 
-      # Depot packages are large; cache them keyed on the Sculpt version so
-      # they survive across workflow runs but are invalidated on version bumps.
+      # Depot packages: cache keyed on the Sculpt image version.
       - name: Cache Sculpt depot packages
         id: cache-depot
         uses: actions/cache@v4
         with:
           path: ~/genode/depot
-          key: genode-depot-sculpt-26.05-v1
-          restore-keys: genode-depot-sculpt-26.05-
+          key: genode-depot-sculpt-26.04-v1
+          restore-keys: genode-depot-sculpt-26.04-
 
       - name: Install component and Sculpt overlay
         run: |
@@ -306,17 +312,48 @@ jobs:
           if [ ! -d ~/genode/build/x86_64 ]; then
             cd ~/genode && ./tool/create_builddir x86_64
           fi
-          # gems holds the pkg/sculpt recipe; libports is a gems dependency;
-          # world holds qr_diag and the sculpt overlay
-          sed -i \
-            's|^#REPOSITORIES += .*libports.*|REPOSITORIES += $(GENODE_DIR)/repos/libports|' \
+          # Enable ALL repos in one shot — Genode uses wildcard scanning so
+          # non-existent paths are silently ignored.
+          sed -i 's|^#REPOSITORIES += |REPOSITORIES += |' \
             ~/genode/build/x86_64/etc/build.conf
-          sed -i \
-            's|^#REPOSITORIES += .*gems.*|REPOSITORIES += $(GENODE_DIR)/repos/gems|' \
-            ~/genode/build/x86_64/etc/build.conf
-          sed -i \
-            's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
-            ~/genode/build/x86_64/etc/build.conf
+          grep -q 'repos/world' ~/genode/build/x86_64/etc/build.conf || \
+            echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
+              ~/genode/build/x86_64/etc/build.conf
+
+      # base-hw-pc (the HW kernel) is never pre-built on depot.genode.org.
+      # It must be compiled from source.  Only kernel-specific ports are needed
+      # (no zlib, no user-space ports soup).  Cache the compiled archive so
+      # subsequent runs skip the ~15 min kernel compilation.
+      - name: Cache compiled base-hw-pc depot archive
+        id: cache-base-hw
+        uses: actions/cache@v4
+        with:
+          path: ~/genode/depot/genodelabs/bin/x86_64/base-hw-pc
+          key: genode-base-hw-pc-sculpt-26.04-v1
+
+      - name: Prepare kernel ports
+        if: steps.cache-base-hw.outputs.cache-hit != 'true'
+        run: |
+          # Prepare only the ports needed to compile base-hw-pc.
+          # User-space ports (bash, vim, zlib, etc.) are NOT needed here —
+          # the run framework downloads those userspace bin archives from depot.
+          cd ~/genode && ./tool/ports/prepare_port \
+            acpica dde_bsd jitterentropy libc linux x86emu xz \
+            2>&1 | tee /tmp/prepare_port.log
+
+      - name: Compile base-hw-pc depot archive
+        if: steps.cache-base-hw.outputs.cache-hit != 'true'
+        run: |
+          if [ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]; then
+            XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
+          else
+            XPREFIX=/usr/local/genode/bin/genode-x86-
+          fi
+          echo "Using CROSS_DEV_PREFIX=${XPREFIX}"
+          cd ~/genode && ./tool/depot/create \
+            genodelabs/bin/x86_64/base-hw-pc \
+            CROSS_DEV_PREFIX="${XPREFIX}" \
+            2>&1 | tee /tmp/depot_create.log
 
       - name: Build Sculpt OS image with qr_diag
         run: |
@@ -332,10 +369,14 @@ jobs:
           path: /tmp/sculpt_qr.iso
           retention-days: 30
 
-      - name: Upload build log
+      - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sculpt-qr-build-log
-          path: /tmp/sculpt_qr.log
+          path: |
+            /tmp/prepare_port.log
+            /tmp/depot_create.log
+            /tmp/sculpt_qr.log
           retention-days: 7
+          if-no-files-found: warn

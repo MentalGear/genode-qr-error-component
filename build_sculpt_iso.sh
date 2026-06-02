@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build_sculpt_iso.sh -- Build a real Sculpt 26.05 OS image with qr_diag embedded.
+# build_sculpt_iso.sh -- Build a real Sculpt 26.04 OS image with qr_diag embedded.
 #
 # The resulting ISO boots a complete Sculpt desktop on x86-64.  qr_diag starts
 # automatically and displays a QR code whenever a runtime child fails or an
@@ -9,7 +9,7 @@
 #   ./build_sculpt_iso.sh [OPTIONS]
 #
 # Options:
-#   --genode-dir DIR   Path to Genode 26.05 sources  (default: ~/genode)
+#   --genode-dir DIR   Path to Genode sculpt-26.04 sources  (default: ~/genode)
 #   --build-dir DIR    Path to x86_64 build directory (default: ~/genode/build/x86_64)
 #   --out PATH         Output ISO path                (default: ./sculpt_qr.iso)
 #   --skip-setup       Skip auto-install of packages, toolchain, and sources
@@ -17,7 +17,7 @@
 # The script auto-bootstraps missing prerequisites on Ubuntu 22.04 / 24.04:
 #   - apt packages (build tools, grub, xorriso, ...)
 #   - Genode toolchain 25.05 → /usr/local/genode
-#   - Genode 26.05 sources   → ~/genode  (shallow clone)
+#   - Genode sculpt-26.04 sources   → ~/genode  (shallow clone)
 #
 # First run downloads ~300 MB of Sculpt depot packages from depot.genode.org.
 # Subsequent runs reuse the local depot cache and finish in ~15 min.
@@ -40,7 +40,7 @@ SKIP_SETUP=0
 
 TOOLCHAIN_URL="https://codeberg.org/genodelabs/genode/releases/download/25.05/genode-toolchain-25.05-ubuntu-24.04.tar.xz"
 GENODE_REPO="https://codeberg.org/genodelabs/genode.git"
-GENODE_TAG="26.05"
+GENODE_TAG="sculpt-26.04"
 
 # --- argument parsing ---------------------------------------------------------
 while [[ $# -gt 0 ]]; do
@@ -158,26 +158,44 @@ if [[ ! -d "${BUILD_DIR}" ]]; then
     (cd "${GENODE_DIR}" && ./tool/create_builddir x86_64)
 fi
 
-echo "==> Enabling repos (gems, libports, world)..."
-# gems holds the pkg/sculpt recipe; libports is a gems dependency
-sed -i \
-    's|^#REPOSITORIES += .*libports.*|REPOSITORIES += $(GENODE_DIR)/repos/libports|' \
-    "${BUILD_DIR}/etc/build.conf"
-sed -i \
-    's|^#REPOSITORIES += .*gems.*|REPOSITORIES += $(GENODE_DIR)/repos/gems|' \
-    "${BUILD_DIR}/etc/build.conf"
-sed -i \
-    's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
-    "${BUILD_DIR}/etc/build.conf"
+echo "==> Enabling all repos (Genode wildcard scanning ignores non-existent paths)..."
+sed -i 's|^#REPOSITORIES += |REPOSITORIES += |' "${BUILD_DIR}/etc/build.conf"
+# world repo holds qr_diag sources + sculpt overlay; append if not already present
+grep -q 'repos/world' "${BUILD_DIR}/etc/build.conf" || \
+    echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> "${BUILD_DIR}/etc/build.conf"
 
 # =============================================================================
 # BUILD
 # =============================================================================
 echo ""
 echo "==> Building Sculpt OS image with qr_diag..."
-echo "    First run: ~60 min (fetches ~300 MB depot packages)"
+echo "    First run: ~60 min (fetches ~300 MB depot packages + builds kernel)"
 echo "    Subsequent runs: ~15 min (depot cached)"
 echo ""
+
+# Create depot archives that cannot be downloaded from depot.genode.org.
+# - pkg/* archives: fast (just recipe metadata files)
+# - bin/x86_64/base-hw-pc: compiles the hw kernel (~15 min, once)
+echo "==> Creating required depot archives (base-hw-pc must be built from source)..."
+if [[ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]]; then
+    XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
+else
+    XPREFIX=/usr/local/genode/bin/genode-x86-
+fi
+(cd "${GENODE_DIR}" && ./tool/depot/create \
+    genodelabs/pkg/x86_64/acpica \
+    genodelabs/pkg/x86_64/black_hole \
+    genodelabs/pkg/x86_64/bsd_audio \
+    genodelabs/pkg/x86_64/dbg_download \
+    genodelabs/pkg/x86_64/pc_i2c_hid \
+    genodelabs/pkg/x86_64/recall_fs \
+    genodelabs/pkg/x86_64/record_play_mixer \
+    genodelabs/pkg/x86_64/sculpt \
+    genodelabs/pkg/x86_64/sculpt_drivers-pc \
+    genodelabs/pkg/x86_64/system_clock-pc \
+    genodelabs/pkg/x86_64/trace_logger \
+    genodelabs/bin/x86_64/base-hw-pc \
+    CROSS_DEV_PREFIX="${XPREFIX}")
 
 make -C "${BUILD_DIR}" run/sculpt_qr KERNEL=hw BOARD=pc \
     RUN_OPT="--include boot_dir/hw --include image/iso"
