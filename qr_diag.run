@@ -1,25 +1,29 @@
 # qr_diag.run -- boot qr_diag under QEMU with CANNED diagnostic reports.
 #
-# Architecture (M1, Genode 26.05): qr_diag is a Sculpt-native widget.
-#   - Gui session is routed through Sculpt WM (wm) for proper window management
-#     and auto-raise without user input (NFR-1).
+# Architecture (M1, Genode 26.05): qr_diag is a standalone full-screen widget.
+#   - Gui session is routed DIRECTLY to nitpicker. qr_diag is a non-interactive
+#     diagnostic that owns the whole screen in an error condition -- it shares
+#     space with nothing and needs no window decoration, so the wm +
+#     window_layouter + decorator stack would be dead weight here. (On a real
+#     Sculpt install the component runs as a runtime child of Sculpt's own wm,
+#     which already supplies a decorator; that path is validated on hardware,
+#     not in this minimal harness.)
 #   - Instruction text and QR matrix are both rendered directly into the
 #     framebuffer via Tff_font+Text_painter (no separate menu_view needed).
-#   - window_layouter gives qr_diag a centered position so it appears
-#     immediately on failure, no pointer/keyboard needed.
 #   - Display pipeline (26.05): nitpicker provides Capture; boot_fb is a
 #     Capture client that reads the composed scene and writes to the GPU.
 #
 # Build + run on Linux:   make run/qr_diag KERNEL=hw BOARD=pc
 # Image only (for macOS):  ... RUN_OPT="--include image/iso"
+#
+# Testing: see DEBUGGING_NOTES.md "Running the tests". For automation, replace
+# 'run_genode_until forever' with 'run_genode_until {diag QR ready.*\n} 120'.
 
 build {
 	core init timer lib/ld
 	server/dynamic_rom
 	server/report_rom
 	server/nitpicker
-	server/wm
-	app/window_layouter
 	driver/framebuffer/boot
 	app/qr_diag
 }
@@ -40,15 +44,13 @@ install_config {
 		<provides><service name="Timer"/></provides>
 	</start>
 
-	<!-- nitpicker: GUI compositor; provides Gui (to apps) and Capture (to boot_fb) -->
+	<!-- nitpicker: GUI compositor; provides Gui (to qr_diag) and Capture (to boot_fb) -->
 	<start name="nitpicker" caps="200" ram="8M">
 		<provides> <service name="Gui"/> <service name="Capture"/> </provides>
 		<config>
 			<capture/>
 			<report pointer="no"/>
-			<domain name="pointer" layer="1" content="client" label="no" origin="pointer"/>
-			<domain name="default" layer="2" content="client" label="no" hover="always"/>
-			<policy label_prefix="wm" domain="default"/>
+			<domain name="default" layer="2" content="client" label="no"/>
 			<default-policy domain="default"/>
 		</config>
 		<route>
@@ -56,7 +58,9 @@ install_config {
 		</route>
 	</start>
 
-	<!-- boot_fb: Capture client in 26.05; reads compositor output, writes to GPU -->
+	<!-- boot_fb: Capture client in 26.05; reads compositor output, writes to GPU.
+	     It opens an Expanding_reporter for "connectors" at startup, so a Report
+	     sink is mandatory (a denied Report session would sleep_forever). -->
 	<start name="fb" caps="120" ram="16M">
 		<binary name="boot_fb"/>
 		<route>
@@ -66,69 +70,18 @@ install_config {
 		</route>
 	</start>
 
-	<!-- Window manager: routes qr_diag's Gui session -->
-	<start name="wm" caps="200" ram="8M">
-		<provides>
-			<service name="Gui"/>
-			<service name="Report"/>
-			<service name="ROM"/>   <!-- Rom_forwarder for clipboard proxy -->
-		</provides>
-		<config>
-			<policy label_prefix="window_layouter" role="layouter"/>
-		</config>
-		<route>
-			<service name="Gui">               <child name="nitpicker"/>  </service>
-			<service name="Report">            <child name="report_rom"/> </service>
-			<!-- focus and resize_request: window_layouter publishes, wm reads back -->
-			<service name="ROM" label="focus">          <child name="report_rom"/> </service>
-			<service name="ROM" label="resize_request"> <child name="report_rom"/> </service>
-			<any-service> <parent/> <any-child/> </any-service>
-		</route>
-	</start>
-
-	<!-- report_rom: relays wm layout reports and window_layouter focus -->
+	<!-- report_rom: sole purpose here is to sink boot_fb's connectors report -->
 	<start name="report_rom" caps="200" ram="4M">
 		<provides>
 			<service name="Report"/>
 			<service name="ROM"/>
 		</provides>
 		<config verbose="no">
-			<!-- wm publishes these, window_layouter reads them -->
-			<policy label="window_layouter -> window_list"    report="wm -> window_list"/>
-			<policy label="window_layouter -> focus_request"  report="wm -> focus_request"/>
-			<!-- wm publishes hover and pointer, window_layouter reads hover -->
-			<policy label="window_layouter -> hover"          report="wm -> hover"/>
-			<policy label="wm -> hover"                       report="wm -> hover"/>
-			<policy label="wm -> pointer"                     report="wm -> pointer"/>
-			<!-- window_layouter publishes focus and resize_request; wm reads them -->
-			<policy label="window_layouter -> focus"          report="window_layouter -> focus"/>
-			<policy label="wm -> focus"                       report="window_layouter -> focus"/>
-			<policy label="window_layouter -> resize_request" report="window_layouter -> resize_request"/>
-			<policy label="wm -> resize_request"              report="window_layouter -> resize_request"/>
-			<!-- misc reports that need a sink -->
-			<policy label="fb -> connectors"                  report="fb -> connectors"/>
+			<policy label="fb -> connectors" report="fb -> connectors"/>
 		</config>
 	</start>
 
-	<!-- Window layouter: auto-places qr_diag window centered, no input needed -->
-	<start name="window_layouter" caps="200" ram="8M">
-		<config rules="auto">
-			<assign label_prefix="qr_diag" target="screen" xpos="center" ypos="center"/>
-		</config>
-		<route>
-			<service name="ROM"    label="window_list">       <child name="report_rom"/> </service>
-			<service name="ROM"    label="focus_request">     <child name="report_rom"/> </service>
-			<service name="ROM"    label="hover">             <child name="report_rom"/> </service>
-			<service name="ROM"    label="decorator_margins"> <child name="dynamic_rom"/> </service>
-			<service name="Report" label="window_layout">     <child name="wm"/>         </service>
-			<service name="Report" label="resize_request">    <child name="report_rom"/> </service>
-			<service name="Report" label="focus">             <child name="report_rom"/> </service>
-			<service name="Gui">                              <child name="nitpicker"/>  </service>
-			<any-service> <parent/> <any-child/> </any-service>
-		</route>
-	</start>
-
-	<!-- CANNED diagnostic reports: healthy for 3s, then usb_hid "exits".
+	<!-- CANNED diagnostic reports: healthy briefly, then usb_hid "exits".
 
 	     NB: every <rom> sequence MUST end with a <sleep>. dynamic_rom's
 	     _execute_steps_until_sleep() runs steps in a loop that wraps with
@@ -140,11 +93,6 @@ install_config {
 	<start name="dynamic_rom" caps="200" ram="4M">
 		<provides> <service name="ROM"/> </provides>
 		<config verbose="no">
-			<!-- No decorator in this scenario; zero margins -->
-			<rom name="decorator_margins">
-				<inline><decorator_margins top="0" bottom="0" left="0" right="0"/></inline>
-				<sleep milliseconds="999999999"/>
-			</rom>
 			<rom name="state">
 				<inline> <state> <child name="nitpicker" binary="nitpicker"/> </state> </inline>
 				<sleep milliseconds="200"/>
@@ -185,8 +133,8 @@ install_config {
 			<service name="ROM" label="pci">          <child name="dynamic_rom"/> </service>
 			<service name="ROM" label="usb_devices">  <child name="dynamic_rom"/> </service>
 			<service name="ROM" label="build_info">   <child name="dynamic_rom"/> </service>
-			<service name="Gui">   <child name="wm"/>         </service>
-			<service name="Timer"> <child name="timer"/> </service>
+			<service name="Gui">   <child name="nitpicker"/> </service>
+			<service name="Timer"> <child name="timer"/>     </service>
 			<any-service> <parent/> <any-child/> </any-service>
 		</route>
 	</start>
