@@ -274,21 +274,26 @@ struct Qr_diag::Main
 		});
 
 		if (!minimal) {
-			/* USB host controllers (PCI class 0x0C / subclass 0x03). The
-			 * platform report may expose this as separate class/subclass
-			 * attrs or a packed 24-bit class code -- handle both (#8). */
+			/* USB host controllers (PCI class 0x0C / subclass 0x03).
+			 * The real platform driver (device.cc) puts vendor_id, device_id,
+			 * and a packed 24-bit class code all on the <pci-config> sub-node.
+			 * We also accept the legacy separate class/subclass form for
+			 * resilience across Genode releases. */
 			_pci_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 				bool usb = false;
+				Genode::uint16_t vid = 0, did = 0;
 				d.for_each_sub_node("pci-config", [&] (Node const &c) {
-					unsigned const cls  = c.attribute_value("class",    0U);
-					unsigned const sub  = c.attribute_value("subclass", 0U);
+					unsigned const cls = c.attribute_value("class",    0U);
+					unsigned const sub = c.attribute_value("subclass", 0U);
 					if (sub) { if (cls == 0x0c && sub == 0x03) usb = true; }
-					else     { if ((cls >> 8) == 0x0c03) usb = true; }  /* packed */
+					else     { if ((cls >> 8) == 0x0c03)       usb = true; } /* packed */
+					if (usb) {
+						vid = (Genode::uint16_t)c.attribute_value("vendor_id", 0U);
+						did = (Genode::uint16_t)c.attribute_value("device_id", 0U);
+					}
 				});
 				if (usb && p.reserve(5)) {
-					p.tag(TAG_PCI_USB);
-					p.u16((Genode::uint16_t)d.attribute_value("vendor_id", 0U));
-					p.u16((Genode::uint16_t)d.attribute_value("device_id", 0U));
+					p.tag(TAG_PCI_USB); p.u16(vid); p.u16(did);
 				}
 			});
 
@@ -345,13 +350,17 @@ struct Qr_diag::Main
 			L.add(String<64>("FAIL ", f.name, " (exit ", f.code, ")")); });
 		_pci_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 			bool usb = false;
+			unsigned vid = 0, did = 0;
 			d.for_each_sub_node("pci-config", [&] (Node const &c) {
-				unsigned const cls = c.attribute_value("class", 0U);
+				unsigned const cls = c.attribute_value("class",    0U);
 				unsigned const sub = c.attribute_value("subclass", 0U);
 				if (sub) { if (cls == 0x0c && sub == 0x03) usb = true; }
-				else     { if ((cls >> 8) == 0x0c03) usb = true; } });
-			if (usb) L.add(String<64>("pci-usb ", Hex(d.attribute_value("vendor_id", 0U)),
-			                          ":", Hex(d.attribute_value("device_id", 0U)))); });
+				else     { if ((cls >> 8) == 0x0c03)       usb = true; }
+				if (usb) {
+					vid = c.attribute_value("vendor_id", 0U);
+					did = c.attribute_value("device_id", 0U);
+				} });
+			if (usb) L.add(String<64>("pci-usb ", Hex(vid), ":", Hex(did))); });
 		_usb_rom.node().for_each_sub_node("device", [&] (Node const &d) {
 			L.add(String<64>("usb ", Hex(d.attribute_value("vendor_id", 0U)),
 			                 ":", Hex(d.attribute_value("product_id", 0U)),
@@ -420,7 +429,11 @@ struct Qr_diag::Main
 			sig = sig*131 + (Genode::uint64_t)f.code;
 		});
 
-		if (n == 0)           return;               /* healthy -> no QR */
+		if (n == 0) {
+			_last_sig = 0;   /* reset: failed→healthy→failed must re-render */
+			log("qr_diag: healthy, no failure detected");
+			return;
+		}
 		if (sig == _last_sig) return;               /* unchanged -> skip */
 		_last_sig = sig;
 

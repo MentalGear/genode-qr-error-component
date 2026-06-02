@@ -102,11 +102,13 @@ install_config {
 				</state> </inline>
 				<sleep milliseconds="600000"/>
 			</rom>
-			<!-- shape matches qr_diag's parser: ids on <device>, class on <pci-config> -->
+			<!-- real platform driver format (device.cc): vendor_id/device_id
+			     and packed 24-bit class are all attributes of <pci-config>. -->
 			<rom name="pci">
 				<inline> <devices>
-					<device vendor_id="0x8086" device_id="0x1c26">
-						<pci-config class="0x0c" subclass="0x03"/>   <!-- EHCI USB -->
+					<device>
+						<pci-config vendor_id="0x8086" device_id="0x1c26"
+						            class="0x0c0320"/>   <!-- EHCI USB -->
 					</device>
 				</devices> </inline>
 				<sleep milliseconds="999999999"/>
