@@ -323,7 +323,7 @@ jobs:
       - name: Build Sculpt OS image with qr_diag
         run: |
           make -C ~/genode/build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
-            RUN_OPT="--include boot_dir/hw --include image/iso" \
+            RUN_OPT="--include boot_dir/hw --include image/iso --include depot/download" \
             2>&1 | tee /tmp/sculpt_qr.log
           cp ~/genode/build/x86_64/var/run/sculpt_qr.iso /tmp/sculpt_qr.iso
 

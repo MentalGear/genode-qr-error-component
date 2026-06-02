@@ -174,7 +174,7 @@ echo "    Subsequent runs: ~15 min (depot cached)"
 echo ""
 
 make -C "${BUILD_DIR}" run/sculpt_qr KERNEL=hw BOARD=pc \
-    RUN_OPT="--include boot_dir/hw --include image/iso"
+    RUN_OPT="--include boot_dir/hw --include image/iso --include depot/download"
 
 RAW_ISO="${BUILD_DIR}/var/run/sculpt_qr.iso"
 if [[ ! -f "${RAW_ISO}" ]]; then
