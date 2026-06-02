@@ -20,6 +20,15 @@ on:
         type: choice
         options: ["true", "false"]
 
+# Default shell for every `run:` step.  The `-o pipefail` is critical: without
+# it (GitHub's default is `bash -e {0}`), a command piped into `tee` reports
+# tee's exit code, so a failed compile inside `cmd | tee log` is silently
+# swallowed and the step goes green.  That false-green previously hid a
+# base-hw-pc build failure until `make` tripped over the missing archive.
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
@@ -36,7 +45,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential git make gcc g++ \
-            libncurses-dev expect xz-utils flex bison gperf gawk \
+            libncurses-dev expect xz-utils flex libfl2 bison gperf gawk \
             e2fsprogs gdisk mtools dosfstools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
@@ -239,7 +248,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential git make gcc g++ \
-            libncurses-dev expect xz-utils flex bison gperf gawk \
+            libncurses-dev expect xz-utils flex libfl2 bison gperf gawk \
             e2fsprogs gdisk mtools dosfstools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
@@ -326,7 +335,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/genode/depot/genodelabs
-          key: genode-depot-sculpt-26.04-v3
+          key: genode-depot-sculpt-26.04-v4
 
       - name: Download pkg depot archives from depot.genode.org
         if: steps.cache-depot.outputs.cache-hit != 'true'
