@@ -90,32 +90,17 @@ jobs:
           cd ~/genode
           ./tool/create_builddir x86_64
 
-          # Enable world repo
+          # create_builddir already emits BOARD_RUN_OPT(pc) = $(QEMU_RUN_OPT)
+          # and RUN_OPT += --include boot_dir/$(KERNEL), so passing
+          # KERNEL=hw BOARD=pc to make resolves to the correct QEMU module set
+          # automatically -- no manual RUN_OPT override needed or wanted.
+          #
+          # All required components (timer, nitpicker, dynamic_rom, report_rom,
+          # boot_fb) are in repos/os, which create_builddir already enables.
+          # The only thing missing from the default config is repos/world.
           sed -i \
             's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
-            build/x86_64/etc/build.conf || true
-
-          # qr_diag links only base; we need base-hw for the hw kernel, os for
-          # nitpicker/timer/dynamic_rom, and gems for boot_fb.
-          for repo in base-hw base os gems; do
-            grep -q "repos/$repo" build/x86_64/etc/build.conf || \
-              echo "REPOSITORIES += \$(GENODE_DIR)/repos/$repo" \
-                >> build/x86_64/etc/build.conf
-          done
-
-          # Run modules for hw kernel on QEMU (Foundations 26.05
-          # §"System integration and automated testing"):
-          #   boot_dir/hw  -- populate hw-kernel boot directory
-          #   power_on/qemu -- spawn QEMU
-          #   log/qemu      -- capture serial output and run expect patterns
-          #   image/iso     -- wrap boot dir into a bootable ISO
-          if grep -q '^RUN_OPT' build/x86_64/etc/build.conf; then
-            sed -i 's|^RUN_OPT.*|RUN_OPT = --include boot_dir/hw --include power_on/qemu --include log/qemu --include image/iso|' \
-              build/x86_64/etc/build.conf
-          else
-            echo 'RUN_OPT = --include boot_dir/hw --include power_on/qemu --include log/qemu --include image/iso' \
-              >> build/x86_64/etc/build.conf
-          fi
+            build/x86_64/etc/build.conf
 
       # ------------------------------------------------------------------ #
       # 6. Compile-only smoke test (fastest feedback on API breakage)       #
