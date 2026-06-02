@@ -117,10 +117,14 @@ jobs:
             cd ~/genode && ./tool/create_builddir x86_64
           fi
 
-          # Enable repos/world (contains qr_diag + log_buf).
-          sed -i \
-            's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
+          # Enable ALL repos (wildcard scan ignores non-existent paths).  The
+          # demo scenario pulls wm/window_layouter/decorator from repos/gems,
+          # not just repos/world — enabling only world failed at those targets.
+          sed -i 's|^#REPOSITORIES += |REPOSITORIES += |' \
             ~/genode/build/x86_64/etc/build.conf
+          grep -q 'repos/world' ~/genode/build/x86_64/etc/build.conf || \
+            echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
+              ~/genode/build/x86_64/etc/build.conf
 
           # Runners are headless and this qemu build has no SDL; the AC run
           # scripts only read serial output, so switch QEMU to a null display.
