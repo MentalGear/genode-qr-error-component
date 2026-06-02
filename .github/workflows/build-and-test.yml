@@ -85,6 +85,7 @@ jobs:
              qr_diag_ac4.run \
              qr_diag_ac5.run \
              qr_diag_ac6.run \
+             qr_diag_hw.run \
              ~/genode/repos/world/run/
 
       # ------------------------------------------------------------------ #

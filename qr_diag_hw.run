@@ -1,0 +1,167 @@
+# qr_diag_hw.run -- hardware ISO with real ACPI/PCI enumeration (HID config format).
+# encode_mode="mailto" version_cap="25" ecc="L" report_log="yes"
+#
+# Requires x86_64 with ACPI-capable firmware (q35 in QEMU, UEFI/BIOS on HW).
+# PCI devices are enumerated via acpi -> pci_decode -> qr_diag (direct).
+# The platform driver layer is intentionally skipped: it only reports devices
+# when a Platform session is opened (not the case here), while pci_decode's
+# output format already matches qr_diag's expectations.
+# State and usb_devices are canned (demonstrating a 2-failure scenario).
+#
+# Build ISO only:
+#   make -C build/x86_64 run/qr_diag_hw KERNEL=hw BOARD=pc \
+#        RUN_OPT="--include boot_dir/hw --include image/iso"
+#
+# Test in QEMU (headless, screenshot via QMP):
+#   see /tmp/screenshot.py (swap ISO path to qr_diag_hw.iso)
+
+assert {[have_spec x86_64]}
+
+build {
+	core init timer lib/ld
+	server/dynamic_rom
+	server/report_rom
+	server/log_buf
+	server/nitpicker
+	driver/framebuffer/boot
+	driver/acpi
+	app/pci_decode
+	app/qr_diag
+}
+
+create_boot_directory
+
+set config {
+config | verbose: no
++ parent-provides
+  + service ROM
+  + service PD
+  + service RM
+  + service CPU
+  + service LOG
+  + service IRQ
+  + service IO_MEM
+  + service IO_PORT
++ default-route
+  + any-service
+    + parent
+    + any-child
++ default | caps: 120
+
++ start timer | ram: 2M
+  + provides
+    + service Timer
+
++ start nitpicker | caps: 200 | ram: 8M
+  + provides
+  | + service Gui
+  | + service Capture
+  + config
+  | + capture
+  | + report | pointer: no
+  | + domain | name: default | layer: 2 | content: client | label: no
+  | + default-policy | domain: default
+  + route
+    + any-service
+      + parent
+      + any-child
+
++ start fb | caps: 120 | ram: 16M
+  + binary boot_fb
+  + route
+    + service Capture | + child nitpicker
+    + service Report  | + child report_rom
+    + any-service
+      + parent
+      + any-child
+
++ start report_rom | caps: 200 | ram: 4M
+  + provides
+  | + service Report
+  | + service ROM
+  + config | verbose: no
+  | + policy | label: fb -> connectors      | report: fb -> connectors
+  | + policy | label: pci_decode -> system  | report: acpi -> acpi
+  | + policy | label: qr_diag -> pci        | report: pci_decode -> devices
+  | + policy | label: qr_diag -> log        | report: log_buf -> log
+  + route
+    + service LOG | + parent
+    + service PD  | + parent
+    + service CPU | + parent
+    + service ROM | + parent
+
++ start log_buf | caps: 200 | ram: 4M
+  + provides
+    + service LOG
+  + route
+    + service Report | + child report_rom
+    + any-service
+      + parent
+      + any-child
+
++ start acpi | caps: 250 | ram: 6M | priority: -1
+  + route
+    + service IO_MEM | + parent
+    + service LOG    | + parent
+    + service PD     | + parent
+    + service RM     | + parent
+    + service CPU    | + parent
+    + service ROM    | + parent
+    + service Report | + child report_rom
+
++ start pci_decode | caps: 350 | ram: 2M | priority: -1
+  + route
+    + service Report             | + child report_rom
+    + service ROM | label: system | + child report_rom
+    + service IO_MEM             | + parent
+    + service LOG                | + parent
+    + service PD                 | + parent
+    + service RM                 | + parent
+    + service CPU                | + parent
+    + service ROM                | + parent
+
+
++ start dynamic_rom | caps: 200 | ram: 4M
+  + provides
+    + service ROM
+  + config | verbose: yes
+    + rom | name: state
+    | + sleep | milliseconds: 3000
+    | + inline
+    |   + state
+    |     + child | name: usb_hid  | binary: usb_hid  | exited: 1
+    |     + child | name: usb_host | binary: usb_host | state: incomplete
+    | + sleep | milliseconds: 999999999
+    + rom | name: usb_devices
+    | + inline
+    |   + devices
+    |     + device | vendor_id: 0x05ac | product_id: 0x0267 | class: 0x03
+    | + sleep | milliseconds: 999999999
+  + route
+    + service LOG | + child log_buf
+    + any-service
+      + parent
+      + any-child
+
++ start qr_diag | caps: 200 | ram: 8M
+  + config | encode_mode: mailto | mailto_to: support@example.com | version_cap: 25 | ecc: L | debounce_ms: 500 | report_log: yes
+  + route
+    + service ROM | label: state       | + child dynamic_rom
+    + service ROM | label: usb_devices | + child dynamic_rom
+    + service ROM | label: pci         | + child report_rom
+    + service ROM | label: log         | + child report_rom
+    + service Gui   | + child nitpicker
+    + service Timer | + child timer
+    + any-service
+      + parent
+      + any-child
+-
+}
+
+install_config $config
+
+build_boot_image [build_artifacts]
+
+append qemu_args " -m 512 -machine q35 -serial stdio "
+
+run_genode_until {diag QR ready.*\n} 60
