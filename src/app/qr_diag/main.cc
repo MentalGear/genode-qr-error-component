@@ -544,7 +544,7 @@ struct Qr_diag::Main
 		 * shrink scale to fit; floor of 1 px/module so it always renders */
 		int s = (int)_cfg.scale;
 		int origin_x = 0, origin_y = 0;
-		_gui.with_info_node([&](Genode::Xml_node const &info) {
+		_gui.with_info_node([&](Genode::Node const &info) {
 			int const sw = (int)info.attribute_value("width",  0U);
 			int const sh = (int)info.attribute_value("height", 0U);
 			if (sw <= 0 || sh <= 0) return;
