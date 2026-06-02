@@ -320,10 +320,39 @@ jobs:
             echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
               ~/genode/build/x86_64/etc/build.conf
 
+      - name: Diagnose depot tools available
+        run: |
+          echo "=== tool/depot/ ===" && ls ~/genode/tool/depot/ 2>/dev/null || echo "missing"
+          echo "=== tool/run/ (depot-related) ===" && ls ~/genode/tool/run/ | grep -i depot || echo "none"
+          echo "=== tool/run/depot/ ===" && ls ~/genode/tool/run/depot/ 2>/dev/null || echo "missing"
+          echo "=== depot/genodelabs/download ===" && cat ~/genode/depot/genodelabs/download 2>/dev/null || echo "missing"
+          echo "=== head of tool/depot/download ===" && head -20 ~/genode/tool/depot/download 2>/dev/null || echo "missing"
+          echo "=== build.conf repos (enabled) ===" && grep '^REPOSITORIES' ~/genode/build/x86_64/etc/build.conf
+
+      - name: Download Sculpt depot packages
+        run: |
+          # Import genodelabs GPG key so tool/depot/download can verify signatures
+          gpg --import ~/genode/depot/genodelabs/pubkey 2>/dev/null || true
+          # Use Genode's own depot download tool with the known Sculpt 26.05 archive list
+          cd ~/genode && ./tool/depot/download \
+            genodelabs/pkg/x86_64/acpica/2026-05-27 \
+            genodelabs/pkg/x86_64/black_hole/2026-05-27 \
+            genodelabs/pkg/x86_64/bsd_audio/2026-05-27 \
+            genodelabs/pkg/x86_64/dbg_download/2026-05-27 \
+            genodelabs/pkg/x86_64/pc_i2c_hid/2026-05-27 \
+            genodelabs/pkg/x86_64/recall_fs/2026-05-27 \
+            genodelabs/pkg/x86_64/record_play_mixer/2026-05-27 \
+            genodelabs/pkg/x86_64/sculpt/2026-05-27 \
+            genodelabs/pkg/x86_64/sculpt_drivers-pc/2026-05-27 \
+            genodelabs/pkg/x86_64/system_clock-pc/2026-05-27 \
+            genodelabs/pkg/x86_64/trace_logger/2026-05-27 \
+            genodelabs/bin/x86_64/base-hw-pc/2026-05-27 \
+            2>&1 | tee /tmp/depot_download.log
+
       - name: Build Sculpt OS image with qr_diag
         run: |
           make -C ~/genode/build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
-            RUN_OPT="--include boot_dir/hw --include image/iso --include depot/download" \
+            RUN_OPT="--include boot_dir/hw --include image/iso" \
             2>&1 | tee /tmp/sculpt_qr.log
           cp ~/genode/build/x86_64/var/run/sculpt_qr.iso /tmp/sculpt_qr.iso
 
