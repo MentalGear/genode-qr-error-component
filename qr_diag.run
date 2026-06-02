@@ -125,12 +125,15 @@ install_config {
 	</start>
 
 	<start name="qr_diag" caps="200" ram="8M">
-		<!-- encode_mode="url": encodes a mailto: link so scanning the QR opens
-		     the phone mail app pre-filled with the diagnostic text.
-		     Needs version_cap="25" ecc="L" because the URL body is ~200 bytes
-		     (binary mode only needs ~54 bytes at v10 ECC-Q). -->
+		<!-- encode_mode="mailto": encodes a mailto: link so scanning the QR
+		     opens the phone mail app pre-filled with the diagnostic text.
+		     mailto_to is required -- iOS Camera shows "Add to Contact" instead
+		     of opening Mail when the recipient is absent from the URL.
+		     Needs version_cap="25" ecc="L": URL body is ~200 bytes vs ~54 for
+		     binary mode. -->
 		<config version_cap="25" module_px="4" ecc="L" debounce_ms="500"
-		        report_build_info="yes" encode_mode="url">
+		        report_build_info="yes" encode_mode="mailto"
+		        mailto_to="diagnostics@example.com">
 		</config>
 		<route>
 			<service name="ROM" label="state">        <child name="dynamic_rom"/> </service>

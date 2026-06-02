@@ -111,7 +111,10 @@ struct Qr_diag::Main
 		Genode::uint64_t debounce_us = 750000;  /* settle a failure cascade */
 		qrcodegen_Ecc  ecc         = qrcodegen_Ecc_QUARTILE;
 		bool report_build_info = false;         /* opt-in: see build_info note */
-		bool url_mode = false;                  /* test mode: see encode_mode note */
+		bool mailto_mode = false;               /* test mode: encode_mode="mailto" */
+		/* Recipient address for mailto: mode. iOS Camera requires a recipient
+		 * to open Mail; without one it shows "Add to Contact" instead. */
+		String<64> mailto_to { };
 	} _cfg { };
 
 	/* Compile-time ceiling that sizes the qrcodegen buffers; runtime
@@ -214,7 +217,8 @@ struct Qr_diag::Main
 		_cfg.debounce_us = c.attribute_value("debounce_ms",
 		                       (Genode::uint64_t)(_cfg.debounce_us/1000)) * 1000;
 		_cfg.report_build_info = c.attribute_value("report_build_info", false);
-		_cfg.url_mode = c.attribute_value("encode_mode", String<8>("binary")) == "url";
+		_cfg.mailto_mode = c.attribute_value("encode_mode", String<8>("binary")) == "mailto";
+		_cfg.mailto_to   = c.attribute_value("mailto_to", String<64>());
 		String<4> const e = c.attribute_value("ecc", String<4>("Q"));
 		if      (e == "L") _cfg.ecc = qrcodegen_Ecc_LOW;
 		else if (e == "M") _cfg.ecc = qrcodegen_Ecc_MEDIUM;
@@ -315,13 +319,15 @@ struct Qr_diag::Main
 	}
 
 	/* =====================================================================
-	 * URL TEST MODE (encode_mode="url")
+	 * MAILTO TEST MODE (encode_mode="mailto")
 	 *
-	 * Encodes a mailto: URL with the diagnostic summary in the body.
-	 * Scanning opens the phone's mail app pre-filled with the report --
-	 * no server, no app, pure RFC 6068. This makes the QR scannable and
-	 * human-verifiable from the emulated display. Needs a higher version_cap
-	 * than binary mode (~200 bytes vs ~54): set version_cap="25" ecc="L".
+	 * Encodes a mailto: URL with the diagnostic summary in the body (RFC
+	 * 6068). Scanning opens the phone's mail app pre-filled with the report
+	 * -- no server, no app. The mailto_to attribute MUST be set to a
+	 * recipient address: iOS Camera shows "Add to Contact" instead of
+	 * opening Mail when there is no recipient in the URL.
+	 * Needs higher version_cap than binary mode (~200 bytes vs ~54):
+	 * set version_cap="25" ecc="L".
 	 * ===================================================================== */
 
 	/* Human-readable summary lines; reused for the mailto: body and the
@@ -352,10 +358,10 @@ struct Qr_diag::Main
 			                 " cls ", Hex(d.attribute_value("class", 0U)))); });
 	}
 
-	/* Build 'mailto:?subject=...&body=<percent-encoded lines>' into _url.
+	/* Build 'mailto:<to>?subject=...&body=<percent-encoded lines>' into _url.
 	 * Uses + for space and %0A for newlines (RFC 6068 §2).
 	 * Returns the URL length, or 0 on overflow. */
-	Genode::size_t _build_url()
+	Genode::size_t _build_mailto()
 	{
 		static char const H[] = "0123456789ABCDEF";
 		Lines L; _build_summary(L);
@@ -374,7 +380,8 @@ struct Qr_diag::Main
 			}
 		};
 
-		put("mailto:?subject=Genode+diagnostic+report&body=");
+		put("mailto:"); put(_cfg.mailto_to.string());
+		put("?subject=Genode+diagnostic+report&body=");
 		for (unsigned i = 0; i < L.n; i++) {
 			if (i > 0) put("%0A");
 			pct(L.l[i].string());
@@ -384,16 +391,16 @@ struct Qr_diag::Main
 		return o;
 	}
 
-	Genode::size_t _url_len = 0;
+	Genode::size_t _mailto_len = 0;
 
 	/* encodeBinary (not encodeText) avoids a libc strlen dependency in the
 	 * libc-free build; byte-mode QR is equally scannable for URL content.
 	 * encodeBinary overwrites _url as scratch, so length is saved first. */
-	bool _encode_url()
+	bool _encode_mailto()
 	{
-		_url_len = _build_url();
-		if (_url_len == 0 || _url_len > QR_BUF) return false;
-		return qrcodegen_encodeBinary((unsigned char *)_url, _url_len, _qr, _cfg.ecc,
+		_mailto_len = _build_mailto();
+		if (_mailto_len == 0 || _mailto_len > QR_BUF) return false;
+		return qrcodegen_encodeBinary((unsigned char *)_url, _mailto_len, _qr, _cfg.ecc,
 		                              qrcodegen_VERSION_MIN, (int)_cfg.version_cap,
 		                              qrcodegen_Mask_AUTO, true);
 	}
@@ -431,15 +438,15 @@ struct Qr_diag::Main
 		Genode::size_t raw_len = 0;
 		bool ok;
 
-		if (_cfg.url_mode) {
-			ok = _encode_url();
+		if (_cfg.mailto_mode) {
+			ok = _encode_mailto();
 			if (!ok) {
-				warning("data URL exceeds version-", _cfg.version_cap,
+				warning("mailto URL exceeds version-", _cfg.version_cap,
 				        " QR -- raise version_cap or lower ecc");
 				return;
 			}
 			_build_summary(header);             /* show the same text on screen */
-			raw_len = _url_len;                 /* _url was overwritten by encodeBinary */
+			raw_len = _mailto_len;              /* _url was overwritten by encodeBinary */
 		} else {
 			raw_len = _pack(false, n);
 			if (n == 0) return;
@@ -458,9 +465,9 @@ struct Qr_diag::Main
 
 		_render(qrcodegen_getSize(_qr), header);
 
-		log("diag QR ready: ", _cfg.url_mode ? "url" : "binary",
+		log("diag QR ready: ", _cfg.mailto_mode ? "mailto" : "binary",
 		    " bytes=", raw_len, " modules=", qrcodegen_getSize(_qr),
-		    _cfg.url_mode ? "" : " (fmt v2)");
+		    _cfg.mailto_mode ? "" : " (fmt v2)");
 	}
 
 	/* =====================================================================
