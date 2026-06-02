@@ -309,23 +309,16 @@ jobs:
           if [ ! -d ~/genode/build/x86_64 ]; then
             cd ~/genode && ./tool/create_builddir x86_64
           fi
-          # Enable repos needed for the Sculpt build:
-          #   gems     - pkg/sculpt recipe + sculpt option/deploy files
-          #   libports - gems dependency (libc etc.)
-          #   pc       - PC-specific sculpt deploy files + platform drivers
-          #   world    - qr_diag sources + sculpt overlay
-          sed -i \
-            's|^#REPOSITORIES += .*libports.*|REPOSITORIES += $(GENODE_DIR)/repos/libports|' \
+          # Enable ALL repos in one shot — Genode uses wildcard scanning so
+          # non-existent paths are silently ignored.  This avoids chasing
+          # individual "recipe not found" errors (bsd_audio, dde_linux, …).
+          sed -i 's|^#REPOSITORIES += |REPOSITORIES += |' \
             ~/genode/build/x86_64/etc/build.conf
-          sed -i \
-            's|^#REPOSITORIES += .*gems.*|REPOSITORIES += $(GENODE_DIR)/repos/gems|' \
-            ~/genode/build/x86_64/etc/build.conf
-          sed -i \
-            's|^#REPOSITORIES += .*pc[^_].*|REPOSITORIES += $(GENODE_DIR)/repos/pc|' \
-            ~/genode/build/x86_64/etc/build.conf
-          sed -i \
-            's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
-            ~/genode/build/x86_64/etc/build.conf
+          # world repo holds qr_diag sources + sculpt overlay; append it if
+          # not already present (it's not in the default commented list).
+          grep -q 'repos/world' ~/genode/build/x86_64/etc/build.conf || \
+            echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
+              ~/genode/build/x86_64/etc/build.conf
 
       - name: Build Sculpt OS image with qr_diag
         run: |
