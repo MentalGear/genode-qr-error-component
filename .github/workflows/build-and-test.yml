@@ -82,12 +82,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/genode
-          key: genode-src-26.05
+          # Distinct key from the sculpt-image job so the two jobs don't share
+          # (and clobber) each other's build dir / depot inside ~/genode.
+          key: genode-src-bt-sculpt-26.04
 
       - name: Clone Genode sources
         if: steps.cache-genode.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch 26.05 \
+          git clone --depth 1 --branch sculpt-26.04 \
             https://codeberg.org/genodelabs/genode.git ~/genode
 
       # ------------------------------------------------------------------ #
@@ -95,8 +97,11 @@ jobs:
       # ------------------------------------------------------------------ #
       - name: Install component sources
         run: |
-          cp -r src/app    ~/genode/repos/world/
-          cp -r src/server ~/genode/repos/world/
+          # Genode resolves target 'app/qr_diag' as src/app/qr_diag/target.mk
+          # inside a repo — sources must live under repos/world/src/.
+          mkdir -p ~/genode/repos/world/src
+          cp -r src/app    ~/genode/repos/world/src/
+          cp -r src/server ~/genode/repos/world/src/
 
           mkdir -p ~/genode/repos/world/run
           cp run/*.run ~/genode/repos/world/run/
@@ -115,6 +120,11 @@ jobs:
           # Enable repos/world (contains qr_diag + log_buf).
           sed -i \
             's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
+            ~/genode/build/x86_64/etc/build.conf
+
+          # Runners are headless and this qemu build has no SDL; the AC run
+          # scripts only read serial output, so switch QEMU to a null display.
+          sed -i 's|QEMU_OPT += -display sdl|QEMU_OPT += -display none|' \
             ~/genode/build/x86_64/etc/build.conf
 
       # ------------------------------------------------------------------ #
