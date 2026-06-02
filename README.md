@@ -269,9 +269,14 @@ qemu-system-x86_64 \
 UTM wraps QEMU with a macOS-native UI. Use **Emulate** mode (not
 Virtualize — the ISO targets x86-64, not Apple Silicon).
 
-> **Important**: the ISO uses a BIOS/legacy GRUB bootloader, **not** UEFI.
-> If UTM drops into a "UEFI Interactive Shell" instead of booting, the
-> firmware is set to OVMF. Switch it to SeaBIOS as described in step 4.
+> **Important**: the ISO uses a BIOS/legacy GRUB bootloader. UTM defaults
+> to UEFI (OVMF/EDK II) and will drop into the "UEFI Interactive Shell"
+> instead of booting. You must switch the firmware to **Legacy BIOS
+> (SeaBIOS)** — do this in step 4 below **before** first boot.
+>
+> Already in the UEFI shell? Type `BLK1:` ↵ then
+> `\EFI\BOOT\BOOTX64.EFI` ↵ to boot without recreating the VM.
+> Or see the Legacy BIOS fix below.
 
 1. Open UTM → **Create a New Virtual Machine** → **Emulate**.
 2. Select **Other** as the operating system (no preset needed).
@@ -279,14 +284,21 @@ Virtualize — the ISO targets x86-64, not Apple Silicon).
    (or `sculpt_qr.iso`).
 4. Architecture: **x86\_64**. Machine: **Standard PC (Q35)**.
    RAM: **512 MB** is enough.
-   **Firmware: select SeaBIOS (not UEFI/OVMF)** — this is the critical
-   step. In the UTM wizard it appears as a dropdown next to the machine
-   type; in an existing VM go to **VM Settings → System → BIOS** and
-   choose **Legacy BIOS (SeaBIOS)**.
+   **Firmware: Legacy BIOS (SeaBIOS)** — in the wizard this appears as a
+   dropdown next to the machine type. For an **existing VM**: stop it,
+   click the pencil (Edit), open the **System** tab, find the **Boot /
+   BIOS** field, and change it from UEFI to **Legacy BIOS**.
 5. Skip the disk image step — the ISO is self-contained and read-only.
 6. **Save**, then **Play**. The VM display opens and the Genode boot log
    scrolls by. The QR window appears automatically; no keyboard or mouse
    interaction is needed.
+
+> **Alternative — use QEMU from Homebrew** (avoids UTM firmware quirks):
+> ```sh
+> brew install qemu
+> qemu-system-x86_64 -m 512 -cdrom iso/qr_diag_demo.iso \
+>   -machine q35 -serial stdio -no-reboot
+> ```
 
 > **Tip — trigger failures in the Sculpt ISO under UTM:**
 > Open the VM settings → **Devices → New Device → Network**.
