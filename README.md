@@ -22,6 +22,7 @@ src/
     main.cc
     target.mk
 run/
+  qr_diag_demo.run      Sculpt-style demo: motif WM + 3 failures + mailto QR (→ CI ISO artifact)
   qr_diag.run           interactive demo (run_genode_until forever)
   qr_diag_screenshot.run  mailto mode + log_buf; good for visual screenshots
   qr_diag_hw.run        hardware ISO: real ACPI → pci_decode → qr_diag
@@ -89,6 +90,39 @@ Run all four via autopilot:
 ```sh
 tool/autopilot -t x86_64-pc-hw \
   -r qr_diag_ac1 -r qr_diag_ac4 -r qr_diag_ac5 -r qr_diag_ac6
+```
+
+## Sculpt-style demo ISO (plug-and-play try-out)
+
+`run/qr_diag_demo.run` boots a full Sculpt-style environment — motif WM with
+title bar and window frame, three realistic failures injected after 5 s
+(USB driver exited, NIC driver exited, audio driver stuck), two PCI USB host
+controllers, and two USB devices. `qr_diag` appears inside a titled window
+exactly as it does in production Sculpt. Scanning the QR with a phone opens
+a pre-filled mail draft (`mailto:` mode).
+
+**Download a pre-built ISO from CI** — every push to `main` uploads
+`qr_diag_demo.iso` as a GitHub Actions artifact (`qr_diag_demo-iso`,
+retained 30 days):
+
+1. Go to **Actions → build-and-test → latest run** on this repository.
+2. Download **qr_diag_demo-iso** from the Artifacts section.
+3. Boot it:
+
+```sh
+# QEMU (display window opens; QR appears after ~5 s)
+qemu-system-x86_64 -m 512 -cdrom qr_diag_demo.iso -serial stdio -no-reboot
+
+# or write to USB stick and boot real hardware
+dd if=qr_diag_demo.iso of=/dev/sdX bs=1M status=progress
+```
+
+**Build the demo ISO yourself:**
+
+```sh
+make -C build/x86_64 run/qr_diag_demo KERNEL=hw BOARD=pc \
+     RUN_OPT="--include boot_dir/hw --include image/iso"
+# ISO lands at: build/x86_64/var/run/qr_diag_demo.iso
 ```
 
 ## Build a QEMU test image

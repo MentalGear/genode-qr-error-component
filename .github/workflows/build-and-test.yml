@@ -139,7 +139,18 @@ jobs:
             2>&1 | tee /tmp/ac6.log
 
       # ------------------------------------------------------------------ #
-      # 11. Upload logs for inspection                                       #
+      # 11. Demo ISO (Sculpt-style motif WM, mailto QR, plug-and-play)     #
+      # ------------------------------------------------------------------ #
+      - name: "Build demo ISO (motif WM + mailto QR)"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_diag_demo KERNEL=hw BOARD=pc \
+            RUN_OPT="--include boot_dir/hw --include image/iso" \
+            2>&1 | tee /tmp/demo.log
+          # Copy ISO to workspace so the upload step can find it
+          cp ~/genode/build/x86_64/var/run/qr_diag_demo.iso /tmp/qr_diag_demo.iso
+
+      # ------------------------------------------------------------------ #
+      # 12. Upload logs and demo ISO for download                           #
       # ------------------------------------------------------------------ #
       - name: Upload test logs
         if: always()
@@ -152,4 +163,13 @@ jobs:
             /tmp/ac4.log
             /tmp/ac5.log
             /tmp/ac6.log
+            /tmp/demo.log
           retention-days: 7
+
+      - name: Upload demo ISO
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qr_diag_demo-iso
+          path: /tmp/qr_diag_demo.iso
+          retention-days: 30
