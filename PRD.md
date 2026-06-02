@@ -3,7 +3,7 @@
 
 | | |
 |---|---|
-| **Status** | M2 implemented; builds and boots, QEMU-verified on Genode 26.05; AC-1/AC-4/AC-5 automated |
+| **Status** | M3 implemented; builds and boots, QEMU-verified on Genode 26.05; AC-1/AC-4/AC-5/AC-6 automated |
 | **Target platform** | Sculpt OS / Genode (26.05 line) |
 | **Component** | `app/qr_diag` |
 | **Related docs** | `main.cc`, `DEBUGGING_NOTES.md`, `qr_diag.run`, `build.Dockerfile` |
@@ -141,10 +141,9 @@ network — which is the core property NFR-1 requires.
 ## 8. Data / wire-format specification
 
 ### 8.1 Envelope
-`{ magic = 0x51 ('Q'), format_version = 2 }`. A decoder MUST reject a mismatched
+`{ magic = 0x51 ('Q'), format_version = 3 }`. A decoder MUST reject a mismatched
 `format_version`. (`format_version` was bumped to **2** when compression was
-removed: a v2 bundle is the raw tag–value stream below, with no DEFLATE layer
-and no preset dictionary.)
+removed; bumped to **3** in M3 when the optional log-tail field was added.)
 
 ### 8.2 Field encoding (tag–value)
 | Tag | Name | Payload |
@@ -154,6 +153,7 @@ and no preset dictionary.)
 | 0x03 | FAIL | length-prefixed name + u16 exit code |
 | 0x04 | PCI_USB | u16 vendor_id, u16 device_id |
 | 0x05 | USBDEV | u16 vendor_id, u16 product_id, u8 class |
+| 0x06 | LOG | u8 length + recent log tail (≤ 255 bytes, sanitized) |
 | 0xFE | TRUNC | (no payload) — bundle was truncated to fit |
 | 0xFF | END | terminator |
 
@@ -217,6 +217,7 @@ yet consumed.
 | `report_build_info` | `no` | open the optional `build_info` ROM (integrator must route it) |
 | `encode_mode` | `binary` | `binary` — compact raw bundle; `mailto` — pre-filled mailto: URL with human-readable body |
 | `mailto_to` | _(empty)_ | recipient address for `mailto` mode; iOS Camera requires a recipient to open Mail rather than "Add to Contact" |
+| `report_log` | `no` | open the optional `log` ROM from `server/log_buf` (integrator must route it); adds TAG_LOG to binary payload and log lines to mailto body |
 
 ## 10. Failure handling & edge cases
 
@@ -273,6 +274,7 @@ use only — never use it as a CI test.
 | AC-3 | Decoded QR bundle matches canned input: envelope, failure name/code, device IDs (§8) | manual decode | ✓ verified |
 | AC-4 | `version_cap=1` → minimal re-pack still fails gracefully with a clear log warning (FR-8) | `qr_diag_ac4.run` | ✓ automated |
 | AC-5 | 10 inject/recover cycles → all 10 render; no crash (NFR-2) | `qr_diag_ac5.run` | ✓ automated |
+| AC-6 | `log_buf` LOG server feeds log tail; qr_diag opens optional ROM without hang; QR renders (fmt v3) | `qr_diag_ac6.run` | ✓ automated |
 
 **Verification details (Genode 26.05, hw/pc, QEMU).**
 - AC-2/AC-3: on the canned `usb_hid` exit + `usb_host` stall the component
@@ -309,8 +311,11 @@ use only — never use it as a CI test.
    replacing `for_each_sub_node` for single sub-node access (26.05 canonical
    idiom); AC-1/AC-4/AC-5 automated as dedicated run scripts; GitHub Actions
    workflow updated to use Genode run tool + autopilot-compatible AC scripts.
-3. **M3 — Diagnostic depth:** log-to-ROM ring buffer feeding a log-tail field
-   (highest triage value); `format_version` bump to 3.
+3. **M3 — Diagnostic depth (implemented):** `server/log_buf` new LOG server
+   (ring buffer 4 KB, ANSI-stripped, published as `<log>…</log>` via
+   `Expanding_reporter`); qr_diag gains optional `report_log` ROM session with
+   TAG_LOG (0x06) in the binary payload and log lines in the mailto body;
+   `format_version` bumped to 3; AC-6 automated.
 4. **M4 — Submission UX:** Encoding B (base45 + URL relay) and the phone-side
    form.
 5. **M5 — Scale:** multi-symbol fallback (Structured Append / animated stream).
@@ -327,9 +332,9 @@ use only — never use it as a CI test.
 - **Report-format churn (26.05):** producers now default to the binary `Node`
   format rather than XML; consumers MUST use `node()`, not `xml()`. Captured in
   `DEBUGGING_NOTES.md`.
-- **Log capture gap:** LOG is a write service, not a readable ROM. The
-  highest-value diagnostic field (the driver's own error line) depends on
-  routing LOG into a log-to-ROM ring buffer (M3).
+- **Log capture gap (resolved in M3):** `server/log_buf` routes LOG into a
+  ring-buffer ROM. Integrators route the failing component's LOG to log_buf and
+  route qr_diag's ROM "log" session to report_rom serving log_buf's output.
 - **Component naming:** GUI server / boot-framebuffer driver names vary across
   releases and must be pinned per checkout.
 - **PCI/USB report schema (real hardware):** the `vendor_id`/`device_id` on

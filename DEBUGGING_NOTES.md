@@ -109,6 +109,7 @@ testing"):
 make -C build/x86_64 run/qr_diag_ac1 KERNEL=hw BOARD=pc   # healthy → no QR
 make -C build/x86_64 run/qr_diag_ac4 KERNEL=hw BOARD=pc   # version_cap=1 graceful
 make -C build/x86_64 run/qr_diag_ac5 KERNEL=hw BOARD=pc   # 10-cycle inject/recover
+make -C build/x86_64 run/qr_diag_ac6 KERNEL=hw BOARD=pc   # log_buf → log tail in QR (fmt v3)
 ```
 
 Each script uses a bounded `run_genode_until {pattern} timeout` and exits with
@@ -117,7 +118,7 @@ the `autopilot` tool:
 
 ```
 # from the genode tree root:
-tool/autopilot -t x86_64-pc-hw -r qr_diag_ac1 -r qr_diag_ac4 -r qr_diag_ac5
+tool/autopilot -t x86_64-pc-hw -r qr_diag_ac1 -r qr_diag_ac4 -r qr_diag_ac5 -r qr_diag_ac6
 # logs: /tmp/autopilot.<user>/x86_64/x86_64.pc.hw.qr_diag_ac<N>.log
 ```
 

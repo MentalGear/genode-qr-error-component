@@ -57,7 +57,7 @@ namespace Qr_diag { struct Main; using namespace Genode; }
 
 
 /* Wire-format versioning: bump FORMAT_VER whenever field layout changes. */
-enum { QR_MAGIC = 0x51 /*'Q'*/, FORMAT_VER = 2 };
+enum { QR_MAGIC = 0x51 /*'Q'*/, FORMAT_VER = 3 };
 
 enum {                       /* field tags */
 	TAG_BUILD   = 0x01,      /* build/version string                  */
@@ -65,6 +65,7 @@ enum {                       /* field tags */
 	TAG_FAIL    = 0x03,      /* failed child: name + exit value (u16)  */
 	TAG_PCI_USB = 0x04,      /* USB host controller: vendor,device     */
 	TAG_USBDEV  = 0x05,      /* USB device: vendor,product,class       */
+	TAG_LOG     = 0x06,      /* recent log tail (u8-len-prefixed, ≤255)*/
 	TAG_TRUNC   = 0xfe,      /* bundle was truncated to fit            */
 	TAG_END     = 0xff,
 };
@@ -111,6 +112,7 @@ struct Qr_diag::Main
 		Genode::uint64_t debounce_us = 750000;  /* settle a failure cascade */
 		qrcodegen_Ecc  ecc         = qrcodegen_Ecc_QUARTILE;
 		bool report_build_info = false;         /* opt-in: see build_info note */
+		bool report_log = false;                /* opt-in: route log_buf ROM as "log" */
 		bool mailto_mode = false;               /* test mode: encode_mode="mailto" */
 		/* Recipient address for mailto: mode. iOS Camera requires a recipient
 		 * to open Mail; without one it shows "Add to Contact" instead. */
@@ -131,6 +133,13 @@ struct Qr_diag::Main
 
 	/* ---- optional build_info ROM: opened only on config opt-in (#2) ---- */
 	Constructible<Attached_rom_dataspace> _ver_rom { };
+
+	/* ---- optional log ROM: opened only on config opt-in ---- */
+	/* Provided by the log_buf server; label "log".  The producer always emits
+	 * XML (Expanding_reporter → Xml_generator), so xml() is safe to use here.
+	 * Default-off for the same reason as build_info: a denied session is
+	 * terminal in Genode 26.05. */
+	Constructible<Attached_rom_dataspace> _log_rom { };
 
 	Timer::Connection  _timer { _env };
 	Gui::Connection    _gui   { _env, "qr_diag" };
@@ -205,6 +214,7 @@ struct Qr_diag::Main
 		 * is simply emitted without the version field.
 		 */
 		_ver_rom.conditional(_cfg.report_build_info, _env, "build_info");
+		_log_rom.conditional(_cfg.report_log,        _env, "log");
 	}
 
 	void _load_config()
@@ -217,6 +227,7 @@ struct Qr_diag::Main
 		_cfg.debounce_us = c.attribute_value("debounce_ms",
 		                       (Genode::uint64_t)(_cfg.debounce_us/1000)) * 1000;
 		_cfg.report_build_info = c.attribute_value("report_build_info", false);
+		_cfg.report_log  = c.attribute_value("report_log",        false);
 		_cfg.mailto_mode = c.attribute_value("encode_mode", String<8>("binary")) == "mailto";
 		_cfg.mailto_to   = c.attribute_value("mailto_to", String<64>());
 		String<4> const e = c.attribute_value("ecc", String<4>("Q"));
@@ -306,6 +317,14 @@ struct Qr_diag::Main
 			});
 		}
 
+		/* Log tail: include recent output from the optional log_buf ROM.
+		 * xml() is intentional: log_buf always emits XML via Expanding_reporter. */
+		if (!minimal && _log_rom.constructed()) {
+			String<256> const log = _log_rom->xml().decoded_content<String<256>>();
+			Genode::size_t const n = log.length() > 1 ? log.length() - 1 : 0;
+			if (n > 0) { p.tag(TAG_LOG); p.str(log.string(), n); }
+		}
+
 		if (p.truncated) p.tag(TAG_TRUNC);
 		p.tag(TAG_END);
 		return p.len;
@@ -365,6 +384,11 @@ struct Qr_diag::Main
 			L.add(String<64>("usb ", Hex(d.attribute_value("vendor_id", 0U)),
 			                 ":", Hex(d.attribute_value("product_id", 0U)),
 			                 " cls ", Hex(d.attribute_value("class", 0U)))); });
+
+		if (_log_rom.constructed()) {
+			String<256> const log = _log_rom->xml().decoded_content<String<256>>();
+			if (log.length() > 1) L.add(String<64>("log: ", log));
+		}
 	}
 
 	/* Build 'mailto:<to>?subject=...&body=<percent-encoded lines>' into _url.
@@ -419,6 +443,7 @@ struct Qr_diag::Main
 	{
 		_state_rom.update(); _pci_rom.update(); _usb_rom.update();
 		if (_ver_rom.constructed()) _ver_rom->update();
+		if (_log_rom.constructed()) _log_rom->update();
 
 		/* single pass: count failures and fold a cheap signature so a
 		 * cascade of identical states renders only once (#5) */
@@ -480,7 +505,7 @@ struct Qr_diag::Main
 
 		log("diag QR ready: ", _cfg.mailto_mode ? "mailto" : "binary",
 		    " bytes=", raw_len, " modules=", qrcodegen_getSize(_qr),
-		    _cfg.mailto_mode ? "" : " (fmt v2)");
+		    _cfg.mailto_mode ? "" : " (fmt v3)");
 	}
 
 	/* =====================================================================

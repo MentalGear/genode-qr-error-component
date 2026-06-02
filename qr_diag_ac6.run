@@ -1,0 +1,133 @@
+# qr_diag_ac6.run -- AC-6: log_buf feeds log tail into the QR payload (M3).
+#
+# dynamic_rom's LOG is routed to log_buf so log_buf accumulates content.
+# qr_diag opts in with report_log="yes" and reads that content as ROM "log".
+# qr_diag's own LOG stays on the parent path so "diag QR ready" reaches the
+# serial console and run_genode_until can match it.
+#
+# What this tests:
+#  - log_buf starts correctly as a LOG service
+#  - qr_diag opens the optional "log" ROM without hanging (DEBUGGING_NOTES §2/3)
+#  - A failure triggers a QR render that includes the log tail (fmt v3)
+#
+# Pass condition: "diag QR ready" with "fmt v3" appears within 30 s.
+#
+# Run: make -C build/x86_64 run/qr_diag_ac6 KERNEL=hw BOARD=pc
+
+build {
+	core init timer lib/ld
+	server/dynamic_rom
+	server/report_rom
+	server/log_buf
+	server/nitpicker
+	driver/framebuffer/boot
+	app/qr_diag
+}
+
+create_boot_directory
+
+install_config {
+<config verbose="no">
+	<parent-provides>
+		<service name="ROM"/>  <service name="PD"/>   <service name="RM"/>
+		<service name="CPU"/>  <service name="LOG"/>  <service name="IRQ"/>
+		<service name="IO_MEM"/> <service name="IO_PORT"/>
+	</parent-provides>
+	<default-route> <any-service> <parent/> <any-child/> </any-service> </default-route>
+	<default caps="120"/>
+
+	<start name="timer" ram="2M">
+		<provides><service name="Timer"/></provides>
+	</start>
+
+	<start name="nitpicker" caps="200" ram="8M">
+		<provides> <service name="Gui"/> <service name="Capture"/> </provides>
+		<config>
+			<capture/>
+			<report pointer="no"/>
+			<domain name="default" layer="2" content="client" label="no"/>
+			<default-policy domain="default"/>
+		</config>
+		<route> <any-service> <parent/> <any-child/> </any-service> </route>
+	</start>
+
+	<start name="fb" caps="120" ram="16M">
+		<binary name="boot_fb"/>
+		<route>
+			<service name="Capture"> <child name="nitpicker"/>  </service>
+			<service name="Report">  <child name="report_rom"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<!-- report_rom serves:
+	     1. boot_fb connector report
+	     2. log_buf's "log" report, readable by qr_diag as ROM "log" -->
+	<start name="report_rom" caps="200" ram="4M">
+		<provides> <service name="Report"/> <service name="ROM"/> </provides>
+		<config verbose="no">
+			<policy label="fb -> connectors"  report="fb -> connectors"/>
+			<policy label="qr_diag -> log"    report="log_buf -> log"/>
+		</config>
+	</start>
+
+	<!-- log_buf: LOG server; dynamic_rom's LOG is routed here so the buffer
+	     gets populated at startup with real log output. -->
+	<start name="log_buf" caps="200" ram="4M">
+		<provides> <service name="LOG"/> </provides>
+		<route>
+			<service name="Report"> <child name="report_rom"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<!-- dynamic_rom: LOG routed to log_buf so its startup messages populate
+	     the ring buffer before qr_diag reads it. -->
+	<start name="dynamic_rom" caps="200" ram="4M">
+		<provides> <service name="ROM"/> </provides>
+		<config verbose="no">
+			<rom name="state">
+				<inline> <state>
+					<child name="usb_hid" binary="usb_hid" exited="1"/>
+				</state> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+			<rom name="pci">
+				<inline> <devices/> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+			<rom name="usb_devices">
+				<inline> <devices/> </inline>
+				<sleep milliseconds="999999999"/>
+			</rom>
+		</config>
+		<route>
+			<service name="LOG"> <child name="log_buf"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<!-- qr_diag with log opt-in; ROM "log" routed to report_rom so qr_diag
+	     reads log_buf's ring-buffer content.  qr_diag's own LOG stays on
+	     the parent path so "diag QR ready" reaches the serial console. -->
+	<start name="qr_diag" caps="200" ram="8M">
+		<config debounce_ms="100" report_log="yes"/>
+		<route>
+			<service name="ROM" label="state">       <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="pci">         <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="usb_devices"> <child name="dynamic_rom"/> </service>
+			<service name="ROM" label="log">         <child name="report_rom"/>  </service>
+			<service name="Gui">   <child name="nitpicker"/> </service>
+			<service name="Timer"> <child name="timer"/>     </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+</config>
+}
+
+build_boot_image [build_artifacts]
+
+append qemu_args " -m 512 -machine q35 -serial stdio "
+
+# AC-6 pass: QR rendered with log tail enabled; fmt v3 confirms M3 wire format.
+run_genode_until {diag QR ready.*fmt v3.*\n} 30

@@ -75,11 +75,16 @@ jobs:
           cp main.cc qrcodegen.c qrcodegen.h target.mk \
             ~/genode/repos/world/src/app/qr_diag/
 
+          mkdir -p ~/genode/repos/world/src/server/log_buf
+          cp log_buf/main.cc log_buf/target.mk \
+            ~/genode/repos/world/src/server/log_buf/
+
           mkdir -p ~/genode/repos/world/run
           cp qr_diag.run \
              qr_diag_ac1.run \
              qr_diag_ac4.run \
              qr_diag_ac5.run \
+             qr_diag_ac6.run \
              ~/genode/repos/world/run/
 
       # ------------------------------------------------------------------ #
@@ -107,7 +112,7 @@ jobs:
       # ------------------------------------------------------------------ #
       - name: Compile
         run: |
-          make -C ~/genode/build/x86_64 app/qr_diag KERNEL=hw BOARD=pc \
+          make -C ~/genode/build/x86_64 app/qr_diag server/log_buf KERNEL=hw BOARD=pc \
             2>&1 | tee /tmp/build.log
 
       # ------------------------------------------------------------------ #
@@ -135,7 +140,15 @@ jobs:
             2>&1 | tee /tmp/ac5.log
 
       # ------------------------------------------------------------------ #
-      # 10. Upload logs for inspection                                       #
+      # 10. AC-6: log_buf LOG server feeds log tail into the QR (M3)       #
+      # ------------------------------------------------------------------ #
+      - name: "AC-6: log_buf → log tail in QR (fmt v3)"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_diag_ac6 KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/ac6.log
+
+      # ------------------------------------------------------------------ #
+      # 11. Upload logs for inspection                                       #
       # ------------------------------------------------------------------ #
       - name: Upload test logs
         if: always()
@@ -147,4 +160,5 @@ jobs:
             /tmp/ac1.log
             /tmp/ac4.log
             /tmp/ac5.log
+            /tmp/ac6.log
           retention-days: 7
