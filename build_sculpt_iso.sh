@@ -158,7 +158,14 @@ if [[ ! -d "${BUILD_DIR}" ]]; then
     (cd "${GENODE_DIR}" && ./tool/create_builddir x86_64)
 fi
 
-echo "==> Enabling repos/world..."
+echo "==> Enabling repos (gems, libports, world)..."
+# gems holds the pkg/sculpt recipe; libports is a gems dependency
+sed -i \
+    's|^#REPOSITORIES += .*libports.*|REPOSITORIES += $(GENODE_DIR)/repos/libports|' \
+    "${BUILD_DIR}/etc/build.conf"
+sed -i \
+    's|^#REPOSITORIES += .*gems.*|REPOSITORIES += $(GENODE_DIR)/repos/gems|' \
+    "${BUILD_DIR}/etc/build.conf"
 sed -i \
     's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
     "${BUILD_DIR}/etc/build.conf"

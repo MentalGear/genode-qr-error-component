@@ -306,6 +306,14 @@ jobs:
           if [ ! -d ~/genode/build/x86_64 ]; then
             cd ~/genode && ./tool/create_builddir x86_64
           fi
+          # gems holds the pkg/sculpt recipe; libports is a gems dependency;
+          # world holds qr_diag and the sculpt overlay
+          sed -i \
+            's|^#REPOSITORIES += .*libports.*|REPOSITORIES += $(GENODE_DIR)/repos/libports|' \
+            ~/genode/build/x86_64/etc/build.conf
+          sed -i \
+            's|^#REPOSITORIES += .*gems.*|REPOSITORIES += $(GENODE_DIR)/repos/gems|' \
+            ~/genode/build/x86_64/etc/build.conf
           sed -i \
             's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
             ~/genode/build/x86_64/etc/build.conf
