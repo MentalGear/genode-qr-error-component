@@ -90,9 +90,67 @@ reusable debugging methodology. Keep it next to the code so the next person
   source caught the conflation of VFS try/catch (really throws) with ROM-session
   denial (hangs).
 
+## Running the tests
+
+Three levels, fastest first. All require `KERNEL=hw BOARD=pc`.
+
+**1. Compile/link only** (catches type and API breakage in seconds):
+
+```
+make -C build/x86_64 app/qr_diag KERNEL=hw BOARD=pc
+```
+
+**2. Bounded boot test** (the canonical Genode integration-test idiom — boots
+under QEMU and exits the moment the success line matches, instead of hanging on
+`run_genode_until forever`):
+
+```
+# in a throwaway copy of the run script, replace the last line with:
+#   run_genode_until {diag QR ready.*\n} 120
+make -C build/x86_64 run/qr_diag_<copy> KERNEL=hw BOARD=pc
+# -> "diag QR ready: failures=2 raw=54 modules=37 (fmt v2)"
+# -> "Run script execution successful."
+```
+
+The committed `qr_diag.run` keeps `run_genode_until forever` for interactive
+demoing; for CI/automation use the bounded form. Do **not** plain-`make
+run/qr_diag` to "test" — `forever` never returns and Tcl `interact` mode does
+not relay serial to a redirected file.
+
+**3. Visual verification (screenshot).** The log line only proves the payload
+*encoded*; it does not prove pixels reached the framebuffer. To capture the
+actual screen, boot the ISO directly under QEMU (note `-cpu Skylake-Client` —
+base-hw stalls right after Bender without it) and grab a framebuffer dump over
+the QMP monitor once the success line appears:
+
+```
+make -C build/x86_64 run/qr_diag KERNEL=hw BOARD=pc \
+     RUN_OPT="--include boot_dir/hw --include image/iso"   # build ISO only
+qemu-system-x86_64 -cpu Skylake-Client -machine q35 -m 512 \
+  -device qemu-xhci -device usb-tablet -cdrom var/run/qr_diag.iso \
+  -display none -serial file:/tmp/serial.log \
+  -qmp unix:/tmp/qmp.sock,server,nowait -no-reboot
+# then over QMP: { "execute": "screendump",
+#                  "arguments": { "filename": "shot.png", "format": "png" } }
+```
+
+(`/tmp/shot.py` in the session history automates the launch → wait-for-ready →
+screendump → teardown sequence.)
+
+> **Display caveat (found via screenshot, not the log).** Routed through `wm`,
+> the QR window does **not** appear in the test scenario: Genode's window
+> manager needs a **decorator** to composite client windows, and the run script
+> includes none. The log says `diag QR ready` regardless, because encoding
+> succeeds before the view is shown. Verified visually only when qr_diag's `Gui`
+> session is routed **directly to nitpicker** (or, in real Sculpt, when a
+> decorator is present in the wm stack). Always screenshot after touching the
+> display path — the log line is necessary but not sufficient.
+
 ## Verification evidence
 
 - Opt-in + routed: `diag QR ready: failures=2 raw=54 modules=37 (fmt v2)`.
 - Default-off + unrouted (the former hang condition): no denial, no hang —
   `failures=2 raw=42 modules=33` (12-byte version field gracefully omitted:
   `TAG_BUILD` + len + `"test-26.05"`).
+- Visual: instruction text + 37×37 ECC-Q QR confirmed on the 1280×800
+  framebuffer via QMP screendump (direct-nitpicker route).
