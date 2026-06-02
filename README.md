@@ -169,13 +169,12 @@ make -C build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
 # ISO: build/x86_64/var/run/sculpt_qr.iso
 ```
 
-Boot the ISO in QEMU or burn to USB:
+Boot the ISO — see [Running an ISO in QEMU or UTM](#running-an-iso-in-qemu-or-utm) for full instructions.
+
 ```sh
+# quick QEMU launch (trigger failure with -device virtio-net-pci)
 qemu-system-x86_64 -m 512 -cdrom build/x86_64/var/run/sculpt_qr.iso \
   -machine q35 -serial stdio -no-reboot
-
-# or burn to USB
-dd if=build/x86_64/var/run/sculpt_qr.iso of=/dev/sdX bs=1M status=progress
 ```
 
 ### How qr_diag is wired into Sculpt
@@ -219,11 +218,8 @@ the ISO as a GitHub Actions artifact (`qr_diag_demo-iso`, retained 30 days):
 3. Boot it:
 
 ```sh
-# QEMU (display window opens; QR appears after ~5 s)
-qemu-system-x86_64 -m 512 -cdrom qr_diag_demo.iso -serial stdio -no-reboot
-
-# or write to USB stick and boot real hardware
-dd if=qr_diag_demo.iso of=/dev/sdX bs=1M status=progress
+# see "Running an ISO in QEMU or UTM" below for full boot instructions
+qemu-system-x86_64 -m 512 -cdrom qr_diag_demo.iso -machine q35 -serial stdio -no-reboot
 ```
 
 **Build the demo ISO yourself:**
@@ -233,6 +229,76 @@ make -C build/x86_64 run/qr_diag_demo KERNEL=hw BOARD=pc \
      RUN_OPT="--include boot_dir/hw --include image/iso"
 # ISO lands at: build/x86_64/var/run/qr_diag_demo.iso
 ```
+
+## Running an ISO in QEMU or UTM
+
+Both ISOs (`qr_diag_demo.iso` and `sculpt_qr.iso`) are plain x86-64 hybrid
+ISOs with a GRUB bootloader. Any x86-64 VM will boot them.
+
+### QEMU (Linux, macOS, Windows)
+
+```sh
+# Linux / macOS with Homebrew qemu
+qemu-system-x86_64 \
+  -m 512 \
+  -cdrom path/to/qr_diag_demo.iso \
+  -machine q35 \
+  -serial stdio \
+  -no-reboot
+```
+
+The QR window appears in the QEMU display after ~5 s (demo ISO) or after
+Sculpt boots and a driver probe fails (Sculpt ISO). Serial output goes to your
+terminal so you can see `diag QR ready` log lines.
+
+To trigger a failure in the **Sculpt ISO** pass a device Genode has no driver
+for:
+
+```sh
+qemu-system-x86_64 \
+  -m 512 \
+  -cdrom sculpt_qr.iso \
+  -machine q35 \
+  -device virtio-net-pci \
+  -serial stdio \
+  -no-reboot
+```
+
+### UTM (macOS)
+
+UTM wraps QEMU with a macOS-native UI. Use **Emulate** mode (not
+Virtualize — the ISO targets x86-64, not Apple Silicon).
+
+1. Open UTM → **Create a New Virtual Machine** → **Emulate**.
+2. Select **Other** as the operating system (no preset needed).
+3. Boot ISO: click **Browse** and choose `qr_diag_demo.iso`
+   (or `sculpt_qr.iso`).
+4. Architecture: **x86\_64**. Machine: **Standard PC (Q35)**.
+   RAM: **512 MB** is enough.
+5. Skip the disk image step — the ISO is self-contained and read-only.
+6. **Save**, then **Play**. The VM display opens and the Genode boot log
+   scrolls by. The QR window appears automatically; no keyboard or mouse
+   interaction is needed.
+
+> **Tip — trigger failures in the Sculpt ISO under UTM:**
+> Open the VM settings → **Devices → New Device → Network**.
+> Set the emulated card to **VirtIO** (or any model Sculpt lacks a driver
+> for). Save and start the VM; the NIC probe will fail within ~30 s and
+> `qr_diag` will show the QR.
+
+### Write to a USB stick (real hardware)
+
+```sh
+# Linux
+sudo dd if=qr_diag_demo.iso of=/dev/sdX bs=1M status=progress && sync
+
+# macOS
+sudo dd if=qr_diag_demo.iso of=/dev/rdiskN bs=1m && sync
+```
+
+Replace `/dev/sdX` / `/dev/rdiskN` with your USB device (check `lsblk` /
+`diskutil list`). Boot the target machine from USB; no installation — the
+OS runs entirely from the stick.
 
 ## Build a QEMU test image
 
