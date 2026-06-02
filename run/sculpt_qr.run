@@ -1,4 +1,4 @@
-# sculpt_qr.run -- Sculpt 26.05 for PC with qr_diag auto-loaded.
+# sculpt_qr.run -- Sculpt 26.04 for PC with qr_diag auto-loaded.
 #
 # qr_diag starts automatically as part of the Sculpt runtime and displays
 # a QR code whenever a runtime child exits with a non-zero code or enters
@@ -12,7 +12,7 @@
 #        RUN_OPT="--include boot_dir/hw --include image/iso"
 #   # ISO: build/x86_64/var/run/sculpt_qr.iso
 #
-# Prerequisites: Genode 26.05 sources, toolchain 25.05, depot access
+# Prerequisites: Genode sculpt-26.04 sources, toolchain 25.05, depot access
 #   (the build downloads ~300 MB of Sculpt depot packages from depot.genode.org)
 #
 # Run in QEMU to trigger a failure: configure the VM with a NIC or USB

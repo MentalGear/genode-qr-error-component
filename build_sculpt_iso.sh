@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build_sculpt_iso.sh -- Build a real Sculpt 26.05 OS image with qr_diag embedded.
+# build_sculpt_iso.sh -- Build a real Sculpt 26.04 OS image with qr_diag embedded.
 #
 # The resulting ISO boots a complete Sculpt desktop on x86-64.  qr_diag starts
 # automatically and displays a QR code whenever a runtime child fails or an
@@ -9,7 +9,7 @@
 #   ./build_sculpt_iso.sh [OPTIONS]
 #
 # Options:
-#   --genode-dir DIR   Path to Genode 26.05 sources  (default: ~/genode)
+#   --genode-dir DIR   Path to Genode sculpt-26.04 sources  (default: ~/genode)
 #   --build-dir DIR    Path to x86_64 build directory (default: ~/genode/build/x86_64)
 #   --out PATH         Output ISO path                (default: ./sculpt_qr.iso)
 #   --skip-setup       Skip auto-install of packages, toolchain, and sources
@@ -17,7 +17,7 @@
 # The script auto-bootstraps missing prerequisites on Ubuntu 22.04 / 24.04:
 #   - apt packages (build tools, grub, xorriso, ...)
 #   - Genode toolchain 25.05 → /usr/local/genode
-#   - Genode 26.05 sources   → ~/genode  (shallow clone)
+#   - Genode sculpt-26.04 sources   → ~/genode  (shallow clone)
 #
 # First run downloads ~300 MB of Sculpt depot packages from depot.genode.org.
 # Subsequent runs reuse the local depot cache and finish in ~15 min.
@@ -40,7 +40,7 @@ SKIP_SETUP=0
 
 TOOLCHAIN_URL="https://codeberg.org/genodelabs/genode/releases/download/25.05/genode-toolchain-25.05-ubuntu-24.04.tar.xz"
 GENODE_REPO="https://codeberg.org/genodelabs/genode.git"
-GENODE_TAG="26.05"
+GENODE_TAG="sculpt-26.04"
 
 # --- argument parsing ---------------------------------------------------------
 while [[ $# -gt 0 ]]; do

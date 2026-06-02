@@ -262,28 +262,31 @@ jobs:
                -O /tmp/tc.tar.xz
           sudo tar xPf /tmp/tc.tar.xz
 
+      # sculpt-26.04 is the last *published* Sculpt OS image tag.  Its depot
+      # archives (pkg/sculpt, bin/x86_64/acpica, …) are all available at
+      # depot.genode.org — unlike the 26.05 framework tag whose versions are
+      # ~1 week newer than the newest published archive (2026-05-27 vs 2026-05-19).
       - name: Cache Genode sources
         id: cache-genode
         uses: actions/cache@v4
         with:
           path: ~/genode
-          key: genode-src-26.05
+          key: genode-src-sculpt-26.04
 
       - name: Clone Genode sources
         if: steps.cache-genode.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch 26.05 \
+          git clone --depth 1 --branch sculpt-26.04 \
             https://codeberg.org/genodelabs/genode.git ~/genode
 
-      # Depot packages are large; cache them keyed on the Sculpt version so
-      # they survive across workflow runs but are invalidated on version bumps.
+      # Depot packages: cache keyed on the Sculpt image version.
       - name: Cache Sculpt depot packages
         id: cache-depot
         uses: actions/cache@v4
         with:
           path: ~/genode/depot
-          key: genode-depot-sculpt-26.05-v1
-          restore-keys: genode-depot-sculpt-26.05-
+          key: genode-depot-sculpt-26.04-v1
+          restore-keys: genode-depot-sculpt-26.04-
 
       - name: Install component and Sculpt overlay
         run: |
@@ -310,48 +313,37 @@ jobs:
             cd ~/genode && ./tool/create_builddir x86_64
           fi
           # Enable ALL repos in one shot — Genode uses wildcard scanning so
-          # non-existent paths are silently ignored.  This avoids chasing
-          # individual "recipe not found" errors (bsd_audio, dde_linux, …).
+          # non-existent paths are silently ignored.
           sed -i 's|^#REPOSITORIES += |REPOSITORIES += |' \
             ~/genode/build/x86_64/etc/build.conf
-          # world repo holds qr_diag sources + sculpt overlay; append it if
-          # not already present (it's not in the default commented list).
           grep -q 'repos/world' ~/genode/build/x86_64/etc/build.conf || \
             echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
               ~/genode/build/x86_64/etc/build.conf
 
-      # Ports are third-party source packages that tool/depot/create needs
-      # before it can compile any binary archive (including bin/base-hw-pc).
-      # Cache them by Sculpt version so they survive across workflow runs.
-      - name: Cache Genode ports
-        id: cache-ports
+      # base-hw-pc (the HW kernel) is never pre-built on depot.genode.org.
+      # It must be compiled from source.  Only kernel-specific ports are needed
+      # (no zlib, no user-space ports soup).  Cache the compiled archive so
+      # subsequent runs skip the ~15 min kernel compilation.
+      - name: Cache compiled base-hw-pc depot archive
+        id: cache-base-hw
         uses: actions/cache@v4
         with:
-          path: ~/genode/contrib
-          key: genode-ports-sculpt-26.05-v1
-          restore-keys: genode-ports-sculpt-26.05-
+          path: ~/genode/depot/genodelabs/bin/x86_64/base-hw-pc
+          key: genode-base-hw-pc-sculpt-26.04-v1
 
-      - name: Prepare ports for depot archive creation
-        if: steps.cache-ports.outputs.cache-hit != 'true'
+      - name: Prepare kernel ports
+        if: steps.cache-base-hw.outputs.cache-hit != 'true'
         run: |
-          # These ports were reported as missing by tool/depot/create when
-          # creating the 12 Sculpt archives (including bin/base-hw-pc).
-          # prepare_port downloads and patches each third-party source tree.
+          # Prepare only the ports needed to compile base-hw-pc.
+          # User-space ports (bash, vim, zlib, etc.) are NOT needed here —
+          # the run framework downloads those userspace bin archives from depot.
           cd ~/genode && ./tool/ports/prepare_port \
-            acpica bash coreutils curl dde_bsd dde_rump e2fsprogs-lib gnupg \
-            jitterentropy libarchive libc libgcrypt libnl libpng libssh linux \
-            linux-firmware ncurses openssl stb tcl ttf-bitstream-vera vim \
-            wpa_supplicant x86emu xz zlib \
+            acpica dde_bsd jitterentropy libc linux x86emu xz \
             2>&1 | tee /tmp/prepare_port.log
 
-      - name: Create missing depot archives
+      - name: Compile base-hw-pc depot archive
+        if: steps.cache-base-hw.outputs.cache-hit != 'true'
         run: |
-          # tool/depot/download puts archives in public/ not depot/; and
-          # bin/x86_64/base-hw-pc returns 404 (not pre-built by Genode Labs).
-          # tool/depot/create is the correct approach: pkg archives are fast
-          # (just recipe metadata), bin/base-hw-pc compiles the hw kernel.
-          # After this, the run framework auto-downloads remaining bin archives
-          # for user-space components from depot.genode.org.
           if [ -f /usr/local/genode/tool/25.05/bin/genode-x86-g++ ]; then
             XPREFIX=/usr/local/genode/tool/25.05/bin/genode-x86-
           else
@@ -359,17 +351,6 @@ jobs:
           fi
           echo "Using CROSS_DEV_PREFIX=${XPREFIX}"
           cd ~/genode && ./tool/depot/create \
-            genodelabs/pkg/x86_64/acpica \
-            genodelabs/pkg/x86_64/black_hole \
-            genodelabs/pkg/x86_64/bsd_audio \
-            genodelabs/pkg/x86_64/dbg_download \
-            genodelabs/pkg/x86_64/pc_i2c_hid \
-            genodelabs/pkg/x86_64/recall_fs \
-            genodelabs/pkg/x86_64/record_play_mixer \
-            genodelabs/pkg/x86_64/sculpt \
-            genodelabs/pkg/x86_64/sculpt_drivers-pc \
-            genodelabs/pkg/x86_64/system_clock-pc \
-            genodelabs/pkg/x86_64/trace_logger \
             genodelabs/bin/x86_64/base-hw-pc \
             CROSS_DEV_PREFIX="${XPREFIX}" \
             2>&1 | tee /tmp/depot_create.log
