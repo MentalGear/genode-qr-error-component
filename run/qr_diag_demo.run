@@ -1,8 +1,8 @@
-# qr_diag_demo.run -- Sculpt-style demo with motif WM
+# qr_diag_demo.run -- CI smoke-test ISO with canned failures
 #
-# qr_diag appears inside the motif window manager (title bar, window frame)
-# exactly as it does in production Sculpt.  Three realistic failures are
-# injected after 5 s (USB driver, NIC driver, audio stuck) together with two
+# Three failures are injected after 5 s (USB driver, NIC driver, audio stuck)
+# to guarantee the QR renders and the run exits 0.  qr_diag connects directly
+# to nitpicker and centres itself on screen.  Two
 # PCI USB host controllers and two USB devices.  The QR encodes as mailto: so
 # scanning with a phone opens a pre-filled mail draft.
 #
@@ -256,7 +256,7 @@ config | verbose: no
     + service ROM | label: pci         | + child dynamic_rom
     + service ROM | label: usb_devices | + child dynamic_rom
     + service ROM | label: log         | + child report_rom
-    + service Gui   | + child wm_init
+    + service Gui   | + child nitpicker
     + service Timer | + child timer
     + any-service
       + parent

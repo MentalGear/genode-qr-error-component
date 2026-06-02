@@ -191,35 +191,24 @@ from Sculpt's existing reports — no new report infrastructure required:
 
 ---
 
-## Sculpt-style demo ISO (plug-and-play try-out)
+## CI smoke-test ISO (`iso/qr_diag_demo.iso`)
 
-`run/qr_diag_demo.run` boots a full Sculpt-style environment — motif WM with
-title bar and window frame, three realistic failures injected after 5 s
-(USB driver exited, NIC driver exited, audio driver stuck), two PCI USB host
-controllers, and two USB devices. `qr_diag` appears inside a titled window
-exactly as it does in production Sculpt. Scanning the QR with a phone opens
-a pre-filled mail draft (`mailto:` mode).
+> **Note**: this ISO has canned failures hard-coded in. The QR always appears
+> ~5 s after boot regardless of the hardware or VM configuration. It exists
+> to verify that qr_diag renders correctly in CI. It is **not** the hardware
+> demo — for that, see [Full Sculpt OS image with qr_diag](#full-sculpt-os-image-with-qr_diag) above.
 
-**Pre-built ISO in the repo** — `iso/qr_diag_demo.iso` is committed directly,
-no CI required:
+`iso/qr_diag_demo.iso` is committed to the repo and boots a Sculpt-style
+environment — motif WM, three hard-coded failures (USB driver exited, NIC
+driver exited, audio driver stuck), two canned PCI USB host controllers, and
+two USB devices. The QR window appears centered on screen ~5 s after the
+wallpaper loads. Scanning opens a pre-filled `mailto:` draft.
 
 ```sh
 git clone https://github.com/mentalgear/genode-qr-error-component
 cd genode-qr-error-component
-# QEMU (display window opens; QR appears after ~5 s)
-qemu-system-x86_64 -m 512 -cdrom iso/qr_diag_demo.iso -serial stdio -no-reboot
-```
-
-**Or download the latest build from CI** — every push to `main` also uploads
-the ISO as a GitHub Actions artifact (`qr_diag_demo-iso`, retained 30 days):
-
-1. Go to **Actions → build-and-test → latest run** on this repository.
-2. Download **qr_diag_demo-iso** from the Artifacts section.
-3. Boot it:
-
-```sh
 # see "Running an ISO in QEMU or UTM" below for full boot instructions
-qemu-system-x86_64 -m 512 -cdrom qr_diag_demo.iso -machine q35 -serial stdio -no-reboot
+qemu-system-x86_64 -m 512 -cdrom iso/qr_diag_demo.iso -machine q35 -serial stdio -no-reboot
 ```
 
 **Build the demo ISO yourself:**

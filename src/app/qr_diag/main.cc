@@ -552,9 +552,18 @@ struct Qr_diag::Main
 			_last_px = qr_px;
 		}
 
-		if (!_view.constructed())
+		if (!_view.constructed()) {
+			/* center on screen; fall back to top-left if info unavailable */
+			Gui::Point origin { 0, 0 };
+			_gui.with_info_node([&](Genode::Xml_node const &info) {
+				int const sw = (int)info.attribute_value("width",  0U);
+				int const sh = (int)info.attribute_value("height", 0U);
+				if (sw > w && sh > h)
+					origin = Gui::Point((sw - w) / 2, (sh - h) / 2);
+			});
 			_view.construct(_gui,
-			    Gui::Rect(Gui::Point(0, 0), Gui::Area(w, h)));
+			    Gui::Rect(origin, Gui::Area(w, h)));
+		}
 		else
 			_view->front();
 
