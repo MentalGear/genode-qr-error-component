@@ -64,7 +64,19 @@ binary mode stays internal to the fused `qr_diag`.
 4. [done] `qr_view` AC test (`run/qr_view_ac1.run`): config `text="..."` → QR;
    asserts "qr_view: QR ready" (also wired into the build-and-test CI).
 5. [todo, optional] decoupled Sculpt option behind a build flag.
-6. [todo, optional] depot recipe for `qr_view` / `api/qr_gfx`.
+6. [done] depot recipes: `recipes/api/qr_gfx`, `recipes/api/diag_model`,
+   `recipes/src/qr_diag`, `recipes/src/qr_view` (content.mk + used_apis + hash).
+   Verified with `tool/depot/create genodelabs/src/{qr_diag,qr_view}
+   UPDATE_VERSIONS=1` -- archives extract with the expected content and resolve
+   the base/os/qr_gfx/diag_model apis.
+
+Remaining: step 5 only.  It needs a `diag_provider` component (qr_diag's
+retrieval+trigger half emitting the payload as a Report instead of rendering),
+a `report_rom`-glued runtime sub-tree (diag_provider -> content -> qr_view, with
+qr_view's focus report wired to gui_focus), and a `build_sculpt_iso.sh --split`
+flag -- text payloads only (binary mode stays internal to the fused qr_diag).
+It is purely demonstrative: the fused `qr_diag` is the recommended default and
+`qr_view` already proves the renderer is reusable as a standalone component.
 
 Note discovered during step 4: in this Genode `Attached_rom_dataspace::xml()`
 returned `<empty/>` for the config/content ROMs; the `.node()` API works.  Use

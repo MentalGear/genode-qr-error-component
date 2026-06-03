@@ -47,6 +47,7 @@ run/
 DEBUGGING_NOTES.md      Root causes found during 26.05 bring-up + reusable idioms
 PRD.md                  Full product requirements and wire-format specification
 REFACTOR_PLAN.md        Module split (qr_gfx lib + diag_model header + qr_view)
+recipes/                Depot recipes: api/{qr_gfx,diag_model}, src/{qr_diag,qr_view}
 build.Dockerfile        Reproduces the CI build environment
 build_sculpt_iso.sh     Local Sculpt-image builder (--usb-hid for the sticky-usb_hid variant)
 apply_usb_hid_overlay.sh   Patches a Genode tree for sticky usb_hid (one main.cc edit)
