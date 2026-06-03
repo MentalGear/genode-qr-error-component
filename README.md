@@ -11,19 +11,28 @@ the QR via a direct `Gui::Connection` (no menu_view, no zlib).
 ## Repository layout
 
 ```
+include/
+  qr_gfx/overlay.h      public API of the reusable QR-overlay library
+  diag_model/model.h    header-only Sculpt diagnostic parsing/formatting
+lib/mk/
+  qr_gfx.mk             builds the qr_gfx static library
 src/
-  app/qr_diag/          qr_diag component source (→ app/qr_diag in any Genode repo)
-    main.cc             component logic: signal handling, packing, QR render
-    target.mk           build rules; LIBS = base only (no libc)
+  lib/qr_gfx/           reusable QR encode + on-screen overlay (base-only, no libc)
+    overlay.cc          encode + layout/paint + [x]/Esc input + modal-focus report
     qrcodegen.{c,h}     Nayuki's MIT-licensed QR encoder (vendored, pinned)
     default.tff         bitmap font linked as a binary blob
     assert.h / stdlib.h / string.h   libc-stub headers for qrcodegen.c
+  app/qr_diag/          fused diagnostic component (LIBS = base qr_gfx)
+    main.cc             owns ROMs + timer + trigger/dismiss; uses qr_gfx + diag_model
+    target.mk
+  app/qr_view/          generic QR component: a "content" ROM → qr_gfx overlay
+    main.cc
+    target.mk
   server/log_buf/       companion LOG server; buffers recent output as a Report/ROM
     main.cc
     target.mk
 sculpt/
   qr_diag-pc.sculpt     Sculpt 26 PC ingredient file (extends default-pc.sculpt)
-  option/qr_diag        depot_deploy option: auto-starts qr_diag inside the runtime
 run/
   sculpt_qr.run         Full Sculpt 26 OS image with qr_diag auto-loaded (→ CI ISO, manually triggered)
   qr_diag_demo.run      Standalone demo: motif WM + 3 canned failures + mailto QR (→ CI ISO)
@@ -36,6 +45,7 @@ run/
   qr_diag_ac6.run       AC-6: log_buf feeds log tail into QR (fmt v3)
 DEBUGGING_NOTES.md      Root causes found during 26.05 bring-up + reusable idioms
 PRD.md                  Full product requirements and wire-format specification
+REFACTOR_PLAN.md        Module split (qr_gfx lib + diag_model header + qr_view)
 build.Dockerfile        Reproduces the CI build environment
 build_sculpt_iso.sh     Local Sculpt-image builder (--usb-hid for the sticky-usb_hid variant)
 apply_usb_hid_overlay.sh   Patches a Genode tree for sticky usb_hid (one main.cc edit)

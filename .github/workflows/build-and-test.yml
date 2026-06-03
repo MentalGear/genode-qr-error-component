@@ -102,6 +102,10 @@ jobs:
           mkdir -p ~/genode/repos/world/src
           cp -r src/app    ~/genode/repos/world/src/
           cp -r src/server ~/genode/repos/world/src/
+          cp -r src/lib    ~/genode/repos/world/src/
+          mkdir -p ~/genode/repos/world/include ~/genode/repos/world/lib/mk
+          cp -r include/.  ~/genode/repos/world/include/
+          cp    lib/mk/*.mk ~/genode/repos/world/lib/mk/
 
           mkdir -p ~/genode/repos/world/run
           cp run/*.run ~/genode/repos/world/run/
@@ -317,6 +321,10 @@ jobs:
           mkdir -p ~/genode/repos/world/src
           cp -r src/app    ~/genode/repos/world/src/
           cp -r src/server ~/genode/repos/world/src/
+          cp -r src/lib    ~/genode/repos/world/src/
+          mkdir -p ~/genode/repos/world/include ~/genode/repos/world/lib/mk
+          cp -r include/.  ~/genode/repos/world/include/
+          cp    lib/mk/*.mk ~/genode/repos/world/lib/mk/
 
           mkdir -p ~/genode/repos/world/run
           cp run/*.run ~/genode/repos/world/run/
