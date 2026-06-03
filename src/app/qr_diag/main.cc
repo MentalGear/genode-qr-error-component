@@ -40,6 +40,7 @@
 #include <gui_session/connection.h>
 #include <input/event.h>
 #include <input/keycodes.h>
+#include <os/reporter.h>
 #include <timer_session/connection.h>
 #include <os/pixel_rgb888.h>
 #include <os/surface.h>
@@ -180,6 +181,22 @@ struct Qr_diag::Main
 	Gui::Point _view_origin { 0, 0 };   /* current view origin (screen)       */
 	Genode::uint64_t _dismissed_sig = 0;/* failure signature the user cleared */
 
+	/* While the QR is shown qr_diag asks to be the focused client so the Esc
+	 * key reaches it (a raw overlay otherwise never gets keyboard focus under
+	 * Sculpt's external focus policy).  The report is read by the 'gui_focus'
+	 * rom_filter, which focuses qr_diag while active="yes" and restores the
+	 * normal focus when it returns to "no" -- so apps keep Esc when no QR is up. */
+	Genode::Expanding_reporter _focus_reporter { _env, "qr_diag", "focus" };
+	bool _focus_active = false;
+
+	void _report_focus(bool active)
+	{
+		if (active == _focus_active) return;
+		_focus_active = active;
+		_focus_reporter.generate([&] (Genode::Generator &g) {
+			g.attribute("active", active ? "yes" : "no"); });
+	}
+
 	/* scratch */
 	static constexpr Genode::size_t RAW_MAX = 512;   /* raw bundle; fits any v<=15 QR */
 	/* headroom kept free while packing the failure list so the trailing
@@ -216,6 +233,10 @@ struct Qr_diag::Main
 
 		_gui.input.sigh(_input_handler);  /* clicks on the dismiss button */
 
+		/* publish the initial (not-focused) state so gui_focus has the ROM */
+		_focus_reporter.generate([&] (Genode::Generator &g) {
+			g.attribute("active", "no"); });
+
 		_state_rom.sigh(_state_handler);
 		_handle_state();    /* evaluate current state at startup */
 	}
@@ -242,6 +263,7 @@ struct Qr_diag::Main
 		if (!_view.constructed()) return;
 		_dismissed_sig = _last_sig;   /* keep this failure set hidden */
 		_view.destruct();
+		_report_focus(false);         /* release keyboard back to the system */
 		log("qr_diag: dismissed by user (failures persist; "
 		    "QR returns on a different failure)");
 	}
@@ -566,6 +588,7 @@ struct Qr_diag::Main
 			_last_sig = 0;       /* reset: failed→healthy→failed must re-render */
 			_dismissed_sig = 0;  /* a cleared failure may legitimately recur    */
 			if (_view.constructed()) _view.destruct();
+			_report_focus(false);
 			log("qr_diag: healthy, no failure detected");
 			return;
 		}
@@ -683,6 +706,7 @@ struct Qr_diag::Main
 		else
 			_view->front();
 		_view_origin = Gui::Point(origin_x, origin_y);
+		_report_focus(true);   /* grab keyboard so Esc can dismiss the QR */
 
 		Pixel_rgb888 *const pixels = _fb->local_addr<Pixel_rgb888>();
 		Pixel_rgb888  const white(255, 255, 255);

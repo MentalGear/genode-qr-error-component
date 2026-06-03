@@ -173,17 +173,23 @@ GUI code):
   including the management UI. It is a *raw* nitpicker overlay (no window
   manager), deliberately: a fail-time diagnostic must still render even if the
   failure stopped the `wm`/leitzentrale from coming up — it only needs nitpicker.
-* **Sizing** — Sculpt's *runtime* gui is a `managed: yes` capture and reports an
-  empty panorama to its clients, so the screen size often isn't available there
-  to auto-scale (it is on a framebuffer-owning nitpicker, e.g. the demo and
-  typically real hardware). The deployment therefore sets a large fixed
-  `module_px`; when a screen size *is* available the QR also centres.
-* **Dismissible** — qr_diag draws its own `[x]` button and handles the click via
-  its GUI input session. Clicking it (or pressing Esc while focused) hides the
-  QR so the user can keep working after a *minor* error; the same failure set
-  stays hidden, and a *different* failure (or the failure clearing and recurring)
-  shows it again. After dismissing, the Sculpt desktop returns — note the
-  **`qr diag`** node now present in the component graph:
+* **Never too large** — fit takes priority over centring. When a screen size is
+  available, the QR is sized to ~70% of the smaller usable dimension (capped at
+  16 px/module) and centred, so it always fits with margin and is never absurd
+  on a big display. Sculpt's *runtime* gui is a `managed: yes` capture that often
+  reports an empty panorama to its clients, so when no size is available qr_diag
+  falls back to a conservative fixed `module_px` (8) that fits even a small
+  screen. (A framebuffer-owning nitpicker — the demo, and typically real
+  hardware — does report a size, so there it sizes-to-fit and centres.)
+* **Dismissible (`[x]` button or Esc)** — qr_diag draws its own `[x]` button and
+  handles the click via its GUI input session. Esc also closes it: while the QR
+  is shown qr_diag reports `active="yes"`, and the `gui_focus` policy focuses it
+  (below the lock screen, above the leitzentrale) so the key reaches it; when it
+  closes it reports `active="no"` and the normal focus is restored, so other apps
+  keep Esc when no QR is up. Dismissing keeps that failure set hidden; a
+  *different* failure (or the failure clearing and recurring) shows it again.
+  After dismissing, the Sculpt desktop returns — note the **`qr diag`** node now
+  present in the component graph:
 
 ![Sculpt desktop after dismissing the QR; qr_diag runs as a runtime child](docs/qr_diag_dismissed.png)
 

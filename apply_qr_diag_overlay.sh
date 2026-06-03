@@ -62,6 +62,7 @@ block = """+ child qr_diag | binary: qr_diag | ram: 8M | caps: 200 | priority: d
     + rom pci         | + child report | label: report -> platform/devices
     + rom usb_devices | + child report | label: report -> usb/devices
     + rom panorama    | + child report | label: report -> gui/panorama
+    + report          | + child report
     + rom qr_diag     | + parent
     + rom ld.lib.so   | + parent
 
@@ -75,6 +76,57 @@ for ln in lines:
 open(path, "w").writelines(out)
 PY
     echo "    inserted '+ child qr_diag' before '+ child network'."
+fi
+
+# ---------------------------------------------------------------------------
+# Modal keyboard focus: teach the 'gui_focus' rom_filter to focus qr_diag while
+# it reports active="yes" (i.e. while the QR is shown), so the Esc key reaches
+# qr_diag and closes it.  When qr_diag reports "no" again the normal focus is
+# restored, so other apps keep Esc when no QR is on screen.  Priority is below
+# the lock screen but above the leitzentrale.
+if grep -q 'input qr_active' "${OPT}"; then
+    echo "    gui_focus qr_active branch already present -- nothing to do."
+else
+    python3 - "${OPT}" <<'PY'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+
+# 1. add the qr_active input next to the existing inputs
+inp_old = "  | + input leitzentrale_enabled | rom: leitzentrale | node: leitzentrale | + attribute enabled\n"
+inp_new = inp_old + "  | + input qr_active            | rom: qr_focus     | node: qr_diag      | + attribute active\n"
+assert inp_old in s, "gui_focus input anchor not found"
+s = s.replace(inp_old, inp_new, 1)
+
+# 2. wrap the leitzentrale branch so qr_active wins first
+br_old = (
+"  |     + else\n"
+"  |       + if\n"
+"  |         + has_value | input: leitzentrale_enabled | value: yes\n"
+"  |         + then | + attribute label | value: leitzentrale\n"
+"  |         + else | + attribute label | value: focus\n")
+br_new = (
+"  |     + else\n"
+"  |       + if\n"
+"  |         + has_value | input: qr_active | value: yes\n"
+"  |         + then | + attribute label | value: qr_diag\n"
+"  |         + else\n"
+"  |           + if\n"
+"  |             + has_value | input: leitzentrale_enabled | value: yes\n"
+"  |             + then | + attribute label | value: leitzentrale\n"
+"  |             + else | + attribute label | value: focus\n")
+assert br_old in s, "gui_focus output branch anchor not found"
+s = s.replace(br_old, br_new, 1)
+
+# 3. route the qr_focus ROM (qr_diag's focus report) into gui_focus
+rt_old = "    + rom leitzentrale | + child report | label: global_keys/leitzentrale\n"
+rt_new = rt_old + "    + rom qr_focus     | + child report | label: qr_diag/focus\n"
+assert rt_old in s, "gui_focus route anchor not found"
+s = s.replace(rt_old, rt_new, 1)
+
+open(path, "w").write(s)
+PY
+    echo "    patched gui_focus to focus qr_diag while active."
 fi
 
 # ---------------------------------------------------------------------------
@@ -120,4 +172,8 @@ grep -q '+ gui             | + child gui    | label: qr_diag' "${OPT}" \
     || { echo "ERROR: verification failed -- qr_diag gui label missing" >&2; exit 3; }
 grep -q 'label: qr_diag | domain: overlay' "${GUI}" \
     || { echo "ERROR: verification failed -- qr_diag overlay policy missing" >&2; exit 3; }
+grep -q 'input qr_active' "${OPT}" \
+    || { echo "ERROR: verification failed -- gui_focus qr_active branch missing" >&2; exit 3; }
+grep -q 'rom qr_focus     | + child report | label: qr_diag/focus' "${OPT}" \
+    || { echo "ERROR: verification failed -- gui_focus qr_focus route missing" >&2; exit 3; }
 echo "==> qr_diag overlay applied and verified successfully."
