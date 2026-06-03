@@ -37,10 +37,10 @@ run/
 DEBUGGING_NOTES.md      Root causes found during 26.05 bring-up + reusable idioms
 PRD.md                  Full product requirements and wire-format specification
 build.Dockerfile        Reproduces the CI build environment
-build_sculpt_iso.sh     Local Sculpt-image builder (--usb-hid for the always-on variant)
-apply_usb_hid_overlay.sh   Patches a Genode tree: usb_hid always-on + bcm5974
-rebuild_usb_hid_depot.sh   Rebuilds the patched sculpt_manager + usb_hid depot binaries
-qemu_smoke_test.sh      Headless QEMU boot-smoke for a built Sculpt ISO
+build_sculpt_iso.sh     Local Sculpt-image builder (--usb-hid for the sticky-usb_hid variant)
+apply_usb_hid_overlay.sh   Patches a Genode tree for sticky usb_hid (one main.cc edit)
+rebuild_sculpt_manager_depot.sh  Rebuilds the patched sculpt_manager depot binary
+qemu_smoke_test.sh      Headless QEMU functional smoke (asserts usb_hid binds a HID device)
 ```
 
 ## Prerequisites
@@ -106,7 +106,7 @@ tool/autopilot -t x86_64-pc-hw \
 |---|---|---|---|
 | **build-and-test** | Every push to `main` / `claude/**`, every PR | Compile + 4 AC tests + standalone demo ISO | `qr_diag_demo-iso` (30 days) |
 | **sculpt-image** | Manual only (`workflow_dispatch`) | Full Sculpt 26 OS ISO with `qr_diag` auto-loaded | `sculpt-qr-iso` (30 days) |
-| **sculpt-usb-hid** | Manual (`workflow_dispatch`) + push to the feature branch | Sculpt 26 OS ISO with `usb_hid` **always-on** + bcm5974 trackpad, then a headless QEMU boot-smoke | `sculpt-usbhid-iso` (30 days) |
+| **sculpt-usb-hid** | Manual (`workflow_dispatch`) + push to the feature branch | Sculpt 26 OS ISO with **sticky `usb_hid`** (Apple Magic Keyboard/Trackpad keep working across unplug/replug), then a functional QEMU smoke test | `sculpt-usbhid-iso` (30 days) |
 
 ### Triggering the standalone demo ISO (automatic)
 
@@ -182,51 +182,82 @@ qemu-system-x86_64 -m 512 -cdrom build/x86_64/var/run/sculpt_qr.iso \
   -machine q35 -serial stdio -no-reboot
 ```
 
-### Sculpt image with `usb_hid` always-on (+ bcm5974 trackpad)
+### Sculpt image with sticky `usb_hid` (iMac 2019 + wired Apple HID)
 
-The **sculpt-usb-hid** pipeline builds a Sculpt image in which the `usb_hid`
-driver is started at boot and **stays** started even when no USB-HID device is
-present, and in which the Apple MacBook `bcm5974` touchpad driver is compiled
-into `usb_hid`. (Stock Sculpt starts `usb_hid` on demand and stops it again
-when the bus has no HID device; `bcm5974` lives under `INPUT_MOUSE`, which is
-disabled by default.)
+**Target:** an iMac 2019 with a **wired** Apple Magic Keyboard and/or Magic
+Trackpad. Both are standard USB-HID **class-3** devices handled by `hid-apple`
+and `hid-magicmouse`, which are already compiled into Sculpt's `usb_hid`. The
+only gap in stock Sculpt is lifecycle: it starts `usb_hid` on demand and
+**stops it again** when the last HID device disappears.
 
-Trigger it from **Actions → Build Sculpt OS (usb_hid always-on + bcm5974) →
-Run workflow**, or build it locally:
+The **sculpt-usb-hid** pipeline makes `usb_hid` *sticky*: once it has been
+started for a HID device it is never stopped again, so the keyboard/trackpad
+keep working across unplug/replug. On a machine that boots with a keyboard
+attached (every iMac), `usb_hid` comes up within ~1 s of boot and stays up.
+
+Trigger it from **Actions → Build Sculpt OS (sticky usb_hid) → Run workflow**,
+or build locally:
 
 ```sh
 # from a host with internet access (first run downloads toolchain + depot)
 ./build_sculpt_iso.sh --usb-hid --smoke --out sculpt_usbhid.iso
-# ISO: sculpt_usbhid.iso ; --smoke also boot-tests it headlessly in QEMU
+# ISO: sculpt_usbhid.iso ; --smoke boots it headlessly in QEMU with a USB
+# keyboard + pointer and asserts usb_hid binds them.
 ```
 
-What the variant changes (all applied by `apply_usb_hid_overlay.sh`, then the
-patched `sculpt_manager` + `usb_hid` binaries are rebuilt from source by
-`rebuild_usb_hid_depot.sh` so they override the prebuilt depot archives):
+The whole change is **one edit**, applied by `apply_usb_hid_overlay.sh`; the
+patched `sculpt_manager` binary is then rebuilt at the version `pkg/sculpt`
+pins (overriding the prebuilt depot archive) by `rebuild_sculpt_manager_depot.sh`:
 
 | File | Change | Effect |
 |---|---|---|
-| `repos/gems/sculpt/option/board-pc` | `usb_hid … enabled: no` → `yes` | usb_hid auto-starts at boot |
-| `repos/gems/src/app/sculpt_manager/main.cc` | narrow the board-option rewrite to *only enable* | manager never disables usb_hid |
-| `repos/dde_linux/src/virt_linux/target.inc` | un-disable `INPUT_MOUSE`; enable `INPUT_MOUSE MOUSE_BCM5974` | bcm5974 driver is buildable |
-| `repos/dde_linux/src/driver/usb_hid/spec/x86_64/source.list` | add `drivers/input/mouse/bcm5974.c` | bcm5974 is compiled into usb_hid |
+| `repos/gems/src/app/sculpt_manager/main.cc` (`_handle_usb_devices`) | rewrite the board option to *only enable* `usb_hid` (act on a HID device appearing, never on its removal) | the manager never stops `usb_hid` once started |
+
+> **Why not `board-pc enabled: yes`?** Forcing `usb_hid` to start at boot was
+> tried and rejected: it then races ahead of the `usb` host driver, its
+> Usb-session is denied, and it stops — and because the board option is already
+> `yes`, the manager's natural `no`→`yes` transition never fires to restart it.
+> Verified in QEMU (serial): with `enabled: yes`, `usb_hid` is permanently dead
+> even with a keyboard attached. The sticky edit avoids the race because
+> enablement still happens *after* the bus driver is up.
 
 > The original investigation also proposed a static `label_prefix: usb_hid`
-> class-3 policy in `repos/gems/sculpt/usb/default`. That is **not** applied:
-> `sculpt_manager` already generates `<policy label_prefix="usb_hid"><device
-> class="3"/></policy>` unconditionally, and the USB config is `managed: yes`,
-> so a static policy there would be overwritten at runtime.
+> class-3 policy in `repos/gems/sculpt/usb/default`. Not applied: `sculpt_manager`
+> already generates that policy unconditionally and the USB config is
+> `managed: yes`, so a static one would be overwritten at runtime.
 
 Two build-environment notes the pipeline encodes (both cost real time to
 rediscover): the `tcl` package is required (`tool/check_abi` runs via
 `#!/usr/bin/tclsh`), and a headless QEMU boot of base-hw on PC needs
-`-cpu Skylake-Client` with a single CPU — the run tool's `board/pc/qemu_args`
-settings; `-cpu qemu64` or `-smp >1` triple-faults the kernel before it prints.
+`-cpu Skylake-Client` with a single CPU (the run tool's `board/pc/qemu_args`);
+`-cpu qemu64` or `-smp >1` triple-faults the kernel before it prints. The image
+is built with `LOG=core` so the smoke test can read `usb_hid` activity from
+serial (Sculpt disables serial core-logging by default).
 
-The QEMU smoke screenshot shows the `usb hid` node live in the Sculpt
-component graph with no HID device attached — the proof that always-on works:
+The functional smoke test boots with a USB keyboard + pointer and passes only
+when `usb_hid` actually binds a HID input device, e.g. the serial log shows:
 
-![Sculpt OS booted in QEMU with usb_hid always-on](docs/sculpt_usbhid_boot.png)
+```
+[init -> runtime -> usb_hid] input: ... USB HID v1.11 Keyboard ...
+[init -> runtime -> usb_hid] Connected device: input0 ...
+```
+
+![Sculpt OS booted in QEMU with sticky usb_hid](docs/sculpt_usbhid_boot.png)
+
+#### Out of scope: the 2011 MacBook internal trackpad (`bcm5974`)
+
+The internal trackpad of a 2011 MacBook uses a proprietary protocol driven by
+`drivers/input/mouse/bcm5974.c`, under `CONFIG_MOUSE_BCM5974` → `INPUT_MOUSE`,
+which Sculpt disables. This is **not needed for the iMac 2019** (its wired
+Magic Trackpad is a HID multitouch device, already handled by `hid-magicmouse`)
+and is **not** included here. An earlier attempt compiled `bcm5974.c` in, but a
+Kconfig + `source.list` change alone is insufficient: the driver's `module_init`
+is never executed (`Initcall __initcall_bcm5974_driver_init6 unknown in initcall
+database`). Completing it requires regenerating the dde_linux dependency and
+initcall-order metadata against a reference Linux build
+(`tool/dde_linux/{list_dependencies,extract_initcall_order}`, the latter needing
+`LINUX_KERNEL_DIR`) and validation on real 2011 MacBook hardware (it cannot be
+exercised in QEMU). Left as documented future work.
 
 ### How qr_diag is wired into Sculpt
 

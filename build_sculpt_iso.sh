@@ -12,11 +12,13 @@
 #   --genode-dir DIR   Path to Genode sculpt-26.04 sources  (default: ~/genode)
 #   --build-dir DIR    Path to x86_64 build directory (default: ~/genode/build/x86_64)
 #   --out PATH         Output ISO path                (default: ./sculpt_qr.iso)
-#   --usb-hid          Build the "usb_hid always-on + bcm5974" variant: usb_hid
-#                      auto-starts at boot (never toggled off) and the Apple
-#                      MacBook bcm5974 touchpad driver is compiled in.  Requires
-#                      rebuilding sculpt_manager + usb_hid from patched source.
-#   --smoke            After building, boot-smoke the ISO in QEMU (headless).
+#   --usb-hid          Build the sticky-usb_hid variant: once usb_hid has been
+#                      started for a USB-HID device it is never stopped again
+#                      (stays on across unplug/replug).  Target: iMac 2019 with
+#                      a wired Apple Magic Keyboard/Trackpad (class-3 USB HID).
+#                      Rebuilds only the sculpt_manager binary from patched source.
+#   --smoke            After building, boot-smoke the ISO in QEMU (headless),
+#                      asserting usb_hid binds a USB-HID device.  Implies LOG=core.
 #   --skip-setup       Skip auto-install of packages, toolchain, and sources
 #
 # The script auto-bootstraps missing prerequisites on Ubuntu 22.04 / 24.04:
@@ -152,9 +154,9 @@ cp "${SCRIPT_DIR}/run/"*.run "${WORLD_REPO}/run/"
 mkdir -p "${WORLD_REPO}/sculpt/option"
 cp -r "${SCRIPT_DIR}/sculpt/." "${WORLD_REPO}/sculpt/"
 
-# Optional: patch the Genode tree for the usb_hid always-on + bcm5974 variant.
+# Optional: patch the Genode tree for the sticky-usb_hid variant.
 if [[ "${USB_HID}" -eq 1 ]]; then
-    echo "==> Applying usb_hid always-on + bcm5974 overlay..."
+    echo "==> Applying sticky-usb_hid overlay..."
     "${SCRIPT_DIR}/apply_usb_hid_overlay.sh" "${GENODE_DIR}"
 fi
 
@@ -218,13 +220,11 @@ echo "==> Downloading pkg depot archives from depot.genode.org..."
 echo "==> Preparing grub2 port (ISO bootloader)..."
 (cd "${GENODE_DIR}" && ./tool/ports/prepare_port grub2)
 
-# usb_hid variant: rebuild the two patched binaries from source so the image
-# uses them instead of the prebuilt depot archives just downloaded.
+# usb_hid variant: rebuild the patched sculpt_manager from source so the image
+# uses it instead of the prebuilt depot archive just downloaded.
 if [[ "${USB_HID}" -eq 1 ]]; then
-    echo "==> Preparing linux port (needed to rebuild usb_hid)..."
-    (cd "${GENODE_DIR}" && ./tool/ports/prepare_port linux)
-    echo "==> Rebuilding patched depot binaries (sculpt_manager, usb_hid)..."
-    "${SCRIPT_DIR}/rebuild_usb_hid_depot.sh" "${GENODE_DIR}"
+    echo "==> Rebuilding patched sculpt_manager depot binary..."
+    "${SCRIPT_DIR}/rebuild_sculpt_manager_depot.sh" "${GENODE_DIR}"
 fi
 
 echo "==> Compiling base-hw-pc kernel depot archive (~15 min, once)..."
@@ -237,7 +237,14 @@ fi
     genodelabs/bin/x86_64/base-hw-pc \
     CROSS_DEV_PREFIX="${XPREFIX}")
 
-make -C "${BUILD_DIR}" run/sculpt_qr KERNEL=hw BOARD=pc \
+# LOG=core routes the kernel + runtime logs to the serial line (Sculpt disables
+# this by default).  Needed so the --smoke functional assertion can read usb_hid
+# activity from the serial output.
+SCULPT_LOG_ENV=()
+if [[ "${SMOKE}" -eq 1 ]]; then SCULPT_LOG_ENV=(LOG=core); fi
+
+env "${SCULPT_LOG_ENV[@]}" \
+    make -C "${BUILD_DIR}" run/sculpt_qr KERNEL=hw BOARD=pc \
     RUN_OPT="--include boot_dir/hw --include image/iso"
 
 RAW_ISO="${BUILD_DIR}/var/run/sculpt_qr.iso"

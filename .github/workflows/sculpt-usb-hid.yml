@@ -1,20 +1,22 @@
-name: Build Sculpt OS (usb_hid always-on + bcm5974)
+name: Build Sculpt OS (sticky usb_hid)
 
-# Standalone pipeline that builds a Sculpt 26.04 PC image in which the
-# `usb_hid` driver is ALWAYS started at boot (never toggled off when no HID
-# device is present), and the Apple MacBook `bcm5974` touchpad driver is
-# compiled into the usb_hid component.
+# Standalone pipeline that builds a Sculpt 26.04 PC image in which the `usb_hid`
+# driver, once started for a USB-HID device, is never stopped again -- so a
+# wired Apple Magic Keyboard / Magic Trackpad on an iMac 2019 keeps working
+# across unplug/replug.  (Stock Sculpt stops usb_hid when the last HID device
+# disappears.)  Those Apple devices are standard USB-HID class-3 peripherals
+# handled by hid-apple / hid-magicmouse, already compiled into usb_hid -- no
+# Linux-driver rebuild is required.
 #
 # It mirrors the proven `sculpt-image` job in build-and-test.yml, with three
 # extra ingredients:
-#   * apply_usb_hid_overlay.sh      -- patches the Genode sources
-#   * tcl                           -- tool/check_abi needs /usr/bin/tclsh
-#   * rebuild_usb_hid_depot.sh      -- rebuilds the patched sculpt_manager and
-#                                      usb_hid depot binaries (overriding the
-#                                      downloaded prebuilt archives)
+#   * apply_usb_hid_overlay.sh         -- one sticky-usb_hid edit to sculpt_manager
+#   * tcl                              -- tool/check_abi needs /usr/bin/tclsh
+#   * rebuild_sculpt_manager_depot.sh  -- rebuilds the patched sculpt_manager
+#                                         depot binary (overriding the prebuilt)
 #
 # The qr_diag component is carried along unchanged (same sculpt_qr ingredient
-# set), so the resulting image still auto-renders the diagnostic QR on failure.
+# set), so the image still auto-renders the diagnostic QR on a real failure.
 
 on:
   workflow_dispatch:
@@ -28,18 +30,15 @@ defaults:
 jobs:
   sculpt-usbhid-image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 180
 
     steps:
       - uses: actions/checkout@v4
 
-      # ------------------------------------------------------------------ #
-      # System packages.  `tcl` provides /usr/bin/tclsh, which tool/check_abi
-      # (run during the base-hw-pc / usb_hid library build) executes via its
-      # `#!/usr/bin/tclsh` shebang.  Without it the build fails late with
-      # "check_abi: cannot execute: required file not found" (errno ENOENT on
-      # the missing interpreter).
-      # ------------------------------------------------------------------ #
+      # `tcl` provides /usr/bin/tclsh, which tool/check_abi (run during the
+      # base-hw-pc / sculpt_manager build) executes via its `#!/usr/bin/tclsh`
+      # shebang.  Without it the build fails late with
+      # "check_abi: cannot execute: required file not found".
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -49,7 +48,7 @@ jobs:
             e2fsprogs gdisk mtools dosfstools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
-            wget curl ca-certificates gnat gnupg
+            wget curl ca-certificates gnat gnupg python3
 
       - name: Prepare toolchain directory
         run: sudo mkdir -p /usr/local/genode && sudo chown "$USER" /usr/local/genode
@@ -68,15 +67,16 @@ jobs:
                -O /tmp/tc.tar.xz
           sudo tar xPf /tmp/tc.tar.xz
 
-      # Distinct cache key from the other jobs: this tree carries the always-on
-      # overlay (edited sources + updated recipe hashes) and patched depot
-      # binaries, which must never clobber the unmodified caches.
+      # Distinct cache key from the other jobs: this tree carries the sticky
+      # overlay (edited main.cc + updated sculpt_manager recipe hash) and the
+      # patched sculpt_manager depot binary, which must not clobber the
+      # unmodified caches.
       - name: Cache Genode sources + depot
         id: cache-genode
         uses: actions/cache@v4
         with:
           path: ~/genode
-          key: genode-usbhid-sculpt-26.04-v1
+          key: genode-usbhid-sculpt-26.04-v2
 
       - name: Clone Genode sources
         if: steps.cache-genode.outputs.cache-hit != 'true'
@@ -94,13 +94,12 @@ jobs:
           mkdir -p ~/genode/repos/world/sculpt/option
           cp -r sculpt/. ~/genode/repos/world/sculpt/
 
-          # genodelabs depot user (pubkey + download URL)
           mkdir -p ~/genode/depot/genodelabs
           cp ~/genode/repos/gems/sculpt/depot/genodelabs/pubkey   ~/genode/depot/genodelabs/pubkey
           cp ~/genode/repos/gems/sculpt/depot/genodelabs/download ~/genode/depot/genodelabs/download
 
-      # The usb_hid always-on + bcm5974 source edits (idempotent, self-verifying)
-      - name: Apply usb_hid always-on + bcm5974 overlay
+      # Sticky-usb_hid source edit (idempotent, self-verifying)
+      - name: Apply sticky-usb_hid overlay
         run: ./apply_usb_hid_overlay.sh ~/genode
 
       - name: Create build directory
@@ -116,8 +115,6 @@ jobs:
           sed -i 's|QEMU_OPT += -display sdl|QEMU_OPT += -display none|' \
             ~/genode/build/x86_64/etc/build.conf
 
-      # Prebuilt pkg archives (sculpt, drivers, ...).  The usb_hid / virt_linux /
-      # sculpt_manager binaries pulled here are overridden from source below.
       - name: Download pkg depot archives
         run: |
           cd ~/genode
@@ -136,19 +133,16 @@ jobs:
               genodelabs/pkg/x86_64/trace_logger/2026-04-16
           fi
 
-      # usb_hid needs the Linux source port; grub2 is the ISO bootloader.
-      - name: Prepare ports (linux, grub2)
+      - name: Prepare grub2 port (ISO bootloader)
         run: |
           cd ~/genode
-          [ -d "$(./tool/ports/current linux 2>/dev/null)" ] || ./tool/ports/prepare_port linux
           [ -d "$(./tool/ports/current grub2 2>/dev/null)" ] || ./tool/ports/prepare_port grub2
 
-      # Rebuild the two patched binaries (sculpt_manager + usb_hid) at the exact
-      # versions pkg/sculpt pins, overriding the downloaded prebuilt archives.
-      - name: Rebuild patched depot binaries (sculpt_manager, usb_hid)
-        run: ./rebuild_usb_hid_depot.sh ~/genode
+      # Rebuild the patched sculpt_manager at the exact version pkg/sculpt pins,
+      # overriding the downloaded prebuilt archive.
+      - name: Rebuild patched sculpt_manager
+        run: ./rebuild_sculpt_manager_depot.sh ~/genode
 
-      # base-hw-pc is never published; compile from source.
       - name: Compile base-hw-pc kernel
         run: |
           cd ~/genode
@@ -162,16 +156,18 @@ jobs:
               CROSS_DEV_PREFIX="${XPREFIX}" -j"$(nproc)"
           fi
 
-      - name: Build Sculpt OS image (usb_hid always-on + bcm5974)
+      # LOG=core routes kernel + runtime logs to serial so the smoke test can
+      # assert on usb_hid activity (Sculpt disables serial core-log by default).
+      - name: Build Sculpt OS image (sticky usb_hid, LOG=core)
         run: |
-          make -C ~/genode/build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
+          LOG=core make -C ~/genode/build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
             RUN_OPT="--include boot_dir/hw --include image/iso" \
             2>&1 | tee /tmp/sculpt_usbhid.log
           cp ~/genode/build/x86_64/var/run/sculpt_qr.iso /tmp/sculpt_usbhid.iso
 
-      # Smoke-boot the image in QEMU and assert Sculpt reaches a live state with
-      # usb_hid started (proves the always-on edit took effect, not just built).
-      - name: Smoke-boot ISO in QEMU
+      # Functional smoke: boot with a USB keyboard + pointer (the class-3 HID
+      # path the wired Magic Keyboard/Trackpad use) and assert usb_hid binds it.
+      - name: Smoke-boot ISO in QEMU (assert usb_hid binds HID)
         run: ./qemu_smoke_test.sh /tmp/sculpt_usbhid.iso
 
       - name: Upload Sculpt usb_hid ISO
@@ -181,7 +177,7 @@ jobs:
           path: /tmp/sculpt_usbhid.iso
           retention-days: 30
 
-      - name: Upload build + boot logs
+      - name: Upload build + boot logs and screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -189,5 +185,7 @@ jobs:
           path: |
             /tmp/sculpt_usbhid.log
             /tmp/qemu_smoke.log
+            /tmp/sculpt_usbhid_serial.log
+            /tmp/sculpt_usbhid_boot.png
           retention-days: 7
           if-no-files-found: warn

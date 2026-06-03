@@ -1,120 +1,98 @@
 #!/usr/bin/env bash
-# qemu_smoke_test.sh -- Headless boot-smoke a Sculpt OS ISO in QEMU.
+# qemu_smoke_test.sh -- Headless functional smoke test for a Sculpt OS ISO.
 #
 # Usage:
 #   ./qemu_smoke_test.sh <iso> [boot_wait_seconds]
 #
-# Boots the image with the SAME machine/CPU the Genode run tool uses for the
-# `pc` board (repos/base/board/pc/qemu_args):
-#     -machine q35  -cpu Skylake-Client
-# plus a single CPU (base-hw AP bring-up triple-faults under TCG with -smp >1)
-# and an (empty) USB xHCI controller.
+# Target scenario: iMac 2019 with a WIRED Apple Magic Keyboard + Magic Trackpad.
+# Those are standard USB-HID class-3 devices (hid-apple / hid-magicmouse, both
+# already compiled into usb_hid).  We emulate the equivalent with QEMU's USB
+# keyboard + tablet and assert that usb_hid actually binds them.
 #
-# Pass criteria (automatable, no human in the loop):
-#   * QEMU does not exit early -- a kernel triple fault with -no-reboot makes
-#     QEMU quit immediately, so "still alive and 'running' after the boot
-#     window" is a meaningful regression guard (it is exactly what caught the
-#     wrong -cpu / -smp settings during bring-up).
-#   * The guest reports QMP status "running" throughout the window.
-# A framebuffer screenshot is captured as evidence (Sculpt is a GUI; it does
-# not emit a serial success banner -- its log goes to the on-screen terminal).
+# The ISO MUST be built with LOG=core (Sculpt disables serial core-logging by
+# default); build_sculpt_iso.sh --smoke and the workflow do this.  Then the
+# pass/fail oracle is a real functional signal in the serial log, not a
+# screenshot or mere liveness:
 #
-# Note on usb_hid: with the always-on overlay, usb_hid auto-starts even with no
-# HID device attached.  The screenshot shows the "usb hid" node in the Sculpt
-# component graph; stock Sculpt would leave it absent here.
+#   PASS  if usb_hid reports an input device (e.g. "USB HID ... Keyboard")
+#   FAIL  if usb_hid logs "parent denied Usb-session" / "stop because ..."
+#         (the boot race that board-option `enabled: yes` caused), or if QEMU
+#         exits early, or no HID is bound within the boot window.
+#
+# Boots with the machine/CPU the Genode run tool uses for the `pc` board
+# (repos/base/board/pc/qemu_args): -machine q35 -cpu Skylake-Client, single CPU
+# (base-hw AP bring-up triple-faults under TCG with -smp >1).
 
 set -euo pipefail
 
 ISO="${1:?usage: qemu_smoke_test.sh <iso> [boot_wait_seconds]}"
-BOOT_WAIT="${2:-${BOOT_WAIT:-90}}"
+BOOT_WAIT="${2:-${BOOT_WAIT:-120}}"
 
 LOG="/tmp/qemu_smoke.log"
 SER="/tmp/sculpt_usbhid_serial.log"
 SHOT="/tmp/sculpt_usbhid_boot.png"
 QMP="/tmp/qmp_smoke.sock"
 
-rm -f "${QMP}" "${SER}" "${SHOT}" "${LOG}"
-
+rm -f "${SER}" "${SHOT}" "${LOG}" "${QMP}"
 [[ -f "${ISO}" ]] || { echo "ERROR: ISO not found: ${ISO}" >&2; exit 1; }
 
-echo "==> Booting ${ISO} (q35 / Skylake-Client / smp 1), boot window ${BOOT_WAIT}s"
+PASS_RE='usb_hid\].*(USB HID|input:|Connected device|hid-generic|hid-apple|magicmouse)'
+FAIL_RE='usb_hid\].*(parent denied|stop because)'
+
+echo "==> Booting ${ISO} with USB keyboard + pointer (q35 / Skylake-Client / smp 1)"
+echo "    boot window: ${BOOT_WAIT}s; success = usb_hid binds a HID input device"
 
 qemu-system-x86_64 \
     -machine q35 -cpu Skylake-Client -m 1024 \
     -cdrom "${ISO}" \
-    -device qemu-xhci \
+    -device qemu-xhci -device usb-kbd -device usb-tablet \
     -vga std -display none \
     -serial file:"${SER}" \
     -qmp unix:"${QMP}",server,nowait \
     -no-reboot >"${LOG}" 2>&1 &
 QPID=$!
 
-python3 - "${QMP}" "${BOOT_WAIT}" "${SHOT}" "${QPID}" <<'PY'
-import socket, json, time, sys, os, signal
+RESULT="timeout"
+for _ in $(seq 1 "${BOOT_WAIT}"); do
+    if ! kill -0 "${QPID}" 2>/dev/null; then RESULT="qemu-exited"; break; fi
+    if [[ -f "${SER}" ]] && grep -qE "${FAIL_RE}" "${SER}"; then RESULT="denied"; break; fi
+    if [[ -f "${SER}" ]] && grep -qE "${PASS_RE}" "${SER}"; then RESULT="pass"; break; fi
+    sleep 1
+done
 
-qmp_path, boot_wait, shot, qpid = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
-
-def alive(pid):
-    try:
-        os.kill(pid, 0); return True
-    except OSError:
-        return False
-
-# Wait for the QMP socket (QEMU just started).  If QEMU dies first, fail fast.
-for _ in range(30):
-    if os.path.exists(qmp_path):
-        break
-    if not alive(qpid):
-        print("FAIL: QEMU exited before QMP came up (early boot fault?)"); sys.exit(1)
-    time.sleep(1)
-else:
-    print("FAIL: QMP socket never appeared"); sys.exit(1)
-
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(qmp_path)
-f = s.makefile("rw")
-
-def cmd(d):
-    f.write(json.dumps(d) + "\n"); f.flush()
-    return json.loads(f.readline())
-
-f.readline()                      # greeting
-cmd({"execute": "qmp_capabilities"})
-
-# Poll the guest across the boot window; it must stay alive and 'running'
-# (a triple fault would have reset -> -no-reboot -> QEMU exit).
-deadline = time.time() + boot_wait
-while time.time() < deadline:
-    if not alive(qpid):
-        print("FAIL: QEMU exited during boot window (triple fault / reset)"); sys.exit(1)
-    r = cmd({"execute": "query-status"})
-    st = r.get("return", {}).get("status")
-    if st not in ("running", "paused"):
-        print(f"FAIL: unexpected guest status: {st}"); sys.exit(1)
-    time.sleep(5)
-
-# Final assertion + evidence screenshot.
-r = cmd({"execute": "query-status"})
-if not r.get("return", {}).get("running"):
-    print(f"FAIL: guest not running at end: {r}"); sys.exit(1)
-
-r = cmd({"execute": "screendump", "arguments": {"filename": shot, "format": "png"}})
-if "error" in r:
-    cmd({"execute": "screendump", "arguments": {"filename": shot.replace(".png", ".ppm")}})
-print(f"PASS: Sculpt booted and stayed running for {boot_wait}s; screenshot -> {shot}")
-
-cmd({"execute": "quit"})
-f.close(); s.close()
+# Evidence screenshot (best-effort) before tearing down.
+python3 - "${QMP}" "${SHOT}" <<'PY' 2>/dev/null || true
+import socket, json, os, sys
+qmp, shot = sys.argv[1], sys.argv[2]
+if os.path.exists(qmp):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(qmp)
+    f = s.makefile("rw"); f.readline()
+    f.write(json.dumps({"execute":"qmp_capabilities"})+"\n"); f.flush(); f.readline()
+    f.write(json.dumps({"execute":"screendump","arguments":{"filename":shot,"format":"png"}})+"\n"); f.flush(); f.readline()
 PY
-RC=$?
 
 kill "${QPID}" 2>/dev/null || true
 wait "${QPID}" 2>/dev/null || true
 
-echo "==> serial bytes captured: $(wc -c < "${SER}" 2>/dev/null || echo 0) (Sculpt logs to the on-screen terminal, not COM1)"
-if [[ ${RC} -eq 0 ]]; then
-    echo "==> SMOKE TEST PASSED"
-else
-    echo "==> SMOKE TEST FAILED (rc=${RC}); QEMU log:" >&2
-    tail -20 "${LOG}" >&2 || true
-fi
-exit ${RC}
+echo "----------------------------------------------------------------"
+echo "usb_hid-related serial lines:"
+grep -nE "usb_hid\]" "${SER}" 2>/dev/null | head -20 || echo "  (none captured)"
+echo "----------------------------------------------------------------"
+
+case "${RESULT}" in
+    pass)
+        echo "==> SMOKE TEST PASSED: usb_hid bound a USB-HID input device."
+        echo "    (Same class-3 HID path the wired Magic Keyboard/Trackpad use.)"
+        [[ -f "${SHOT}" ]] && echo "    screenshot: ${SHOT}"
+        exit 0 ;;
+    denied)
+        echo "==> SMOKE TEST FAILED: usb_hid was denied its Usb-session (boot race)." >&2
+        exit 1 ;;
+    qemu-exited)
+        echo "==> SMOKE TEST FAILED: QEMU exited early (triple fault / reset)." >&2
+        tail -20 "${LOG}" >&2 || true
+        exit 1 ;;
+    *)
+        echo "==> SMOKE TEST FAILED: no HID bound within ${BOOT_WAIT}s." >&2
+        exit 1 ;;
+esac
