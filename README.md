@@ -260,12 +260,28 @@ from the component graph to the file-system browser:
 | ![](docs/input_1_components.png) | ![](docs/input_2_cursor_moved.png) | ![](docs/input_3_files_clicked.png) |
 
 **Keyboard.** The USB keyboard enumerates and binds in `usb_hid` on the same
-session as the mouse (serial: `Connected device: input1 (... USB Keyboard ...)`,
-`hid-generic ...: input: USB HID v1.11 Keyboard`). A *visible* keystroke demo
-isn't possible in the bare Sculpt shell — it has no text field that echoes
-characters and Genode doesn't log keypresses — but key events traverse the exact
-`usb_hid → event_filter` path just proven to deliver the mouse's motion and
-button events.
+session as the mouse (serial: `Connected device: ... USB Keyboard`,
+`hid-generic ...: input: USB HID v1.11 Keyboard`). Sculpt's bare shell has no
+text field that echoes characters, so the keystroke echo is demonstrated with a
+small self-contained scenario, [`run/kbd_echo.run`](run/kbd_echo.run), built
+into its own ISO: `pc_usb_host` → `usb_hid` → `event_filter` → `nitpicker` →
+`terminal` → `test-terminal_echo`. To make the path unambiguous, the `ps2`
+driver was removed from the drivers config, so `usb_hid` is the **only** input
+source. Typing on the QEMU USB keyboard echoes the characters on screen:
+
+![Keyboard echoed through usb_hid only](docs/input_4_keyboard_echo.png)
+
+```
+[init -> drivers -> usb_hid] Connected device: input0 (QEMU QEMU USB Keyboard ...)
+[init -> drivers -> usb_hid] hid-generic ...: input: USB HID v1.11 Keyboard ...
+[init -> test-terminal_echo] got 1 byte(s)        # one per keystroke
+```
+
+(The on-screen `usbhid` is missing its underscore only because the test
+chargen's shift mapping wasn't exercised — cosmetic.) This `kbd_echo.run`
+scenario is built the same way as the Sculpt image (depot archives + the
+toolchain); it isn't part of the shipped Sculpt ISO, it's a focused harness that
+proves the `usb_hid` keyboard path end-to-end.
 
 #### Out of scope: the 2011 MacBook internal trackpad (`bcm5974`)
 
