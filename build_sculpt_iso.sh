@@ -154,6 +154,11 @@ cp "${SCRIPT_DIR}/run/"*.run "${WORLD_REPO}/run/"
 mkdir -p "${WORLD_REPO}/sculpt/option"
 cp -r "${SCRIPT_DIR}/sculpt/." "${WORLD_REPO}/sculpt/"
 
+# Deploy qr_diag as an always-on, storage-free runtime child (patches the base
+# option/sculpt).  Without this, qr_diag is gated behind depot-deploy/storage and
+# never starts on a disk-less boot.
+"${SCRIPT_DIR}/apply_qr_diag_overlay.sh" "${GENODE_DIR}"
+
 # Optional: patch the Genode tree for the sticky-usb_hid variant.
 if [[ "${USB_HID}" -eq 1 ]]; then
     echo "==> Applying sticky-usb_hid overlay..."

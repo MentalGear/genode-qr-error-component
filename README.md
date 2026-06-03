@@ -39,6 +39,7 @@ PRD.md                  Full product requirements and wire-format specification
 build.Dockerfile        Reproduces the CI build environment
 build_sculpt_iso.sh     Local Sculpt-image builder (--usb-hid for the sticky-usb_hid variant)
 apply_usb_hid_overlay.sh   Patches a Genode tree for sticky usb_hid (one main.cc edit)
+apply_qr_diag_overlay.sh   Deploys qr_diag always-on/storage-free (patches option/sculpt)
 rebuild_sculpt_manager_depot.sh  Rebuilds the patched sculpt_manager depot binary
 qemu_smoke_test.sh      Headless QEMU functional smoke (asserts usb_hid binds a HID device)
 ```
@@ -129,30 +130,46 @@ The Sculpt image build is intentionally not run on every push (it downloads
 5. Once finished, download **sculpt-qr-iso** from the Artifacts section.
 
 `run/sculpt_qr.run` builds a real **Sculpt 26.05** system image for x86-64 PC
-with the `qr_diag` binary included and registered as a Sculpt *option*
-(`option: qr_diag`). When `qr_diag` is running and any runtime child exits
-non-zero or becomes `state="incomplete"`, it renders the QR over the desktop —
-no keyboard, pointer, or network required at that point.
+with `qr_diag` deployed **always-on and storage-free**. When any runtime child
+exits non-zero or becomes `state="incomplete"`, `qr_diag` renders the QR over the
+desktop — no keyboard, pointer, network, **or storage** required at that point.
 
-> **Deployment note (verified in QEMU).** `qr_diag` is wired through Sculpt's
+> **Always-on deployment (`apply_qr_diag_overlay.sh`).** `qr_diag`'s purpose is an
+> *offline* diagnostic, so it must run even on a machine with no storage. The
+> stock `option: qr_diag` did **not** achieve that: options run through Sculpt's
 > depot-deploy subsystem, which only activates once a writable file system
-> (`default_fs_rw`) is configured. On a disk-less QEMU/UTM boot that subsystem
-> stays stalled (Leitzentrale *Diagnostics*: `depot requires default_fs_rw`), so
-> `qr_diag` — like every other deploy option — does **not** start, and the QR
-> will not appear no matter what device you attach. To see `qr_diag` trigger on
-> the Sculpt ISO you must first give Sculpt storage (attach a disk and select it
-> as the system file system); see [Running an ISO](#running-an-iso-in-qemu-or-utm).
-> An always-on, storage-free deployment (matching `qr_diag`'s offline purpose) is
-> future work. The self-contained **`qr_diag_demo.iso`** has no such gating and
-> is the reliable way to see the QR under QEMU/UTM.
+> (`default_fs_rw`) is configured. On a disk-less boot that subsystem stalls
+> (Leitzentrale *Diagnostics*: `depot requires default_fs_rw`), so `qr_diag` —
+> like every deploy option — never started, and the QR never appeared (verified
+> in QEMU). The overlay instead adds `qr_diag` as a child of the **base runtime**
+> (`repos/gems/sculpt/option/sculpt`), beside the always-on `gui` and `report`
+> children, so it starts at boot, reads the runtime `state` report
+> (`report -> state`) and device reports directly from the `report` child, and
+> draws through the `gui` child. Its binary comes from the boot image
+> (`build: app/qr_diag`) via `+ rom qr_diag | + parent`. (We patch the `gems`
+> file directly because the run tool resolves `gems` before `world`, so a
+> world-repo override would not take precedence.)
 
-### Proof: the QR triggers (qr_diag_demo.iso)
+### Proof: the QR triggers
 
-Booting `qr_diag_demo.iso` (canned failures injected at 5 s) renders the QR with
-no NIC, disk, or other setup — serial prints `diag QR ready: mailto bytes=304
-modules=61 (fmt v3)`:
+**Standalone demo** — `qr_diag_demo.iso` (canned failures at 5 s, no disk/NIC)
+renders the QR; serial: `diag QR ready: mailto bytes=304 modules=61 (fmt v3)`:
 
 ![qr_diag rendering the diagnostic QR in QEMU](docs/qr_diag_demo_qr.png)
+
+**On the always-on Sculpt image** — booted disk-less in QEMU, `qr_diag` starts at
+boot and stays healthy while everything is fine (no false QR). When a runtime
+child genuinely fails (here a child forced to `state="incomplete"`), `qr_diag`
+detects it from the runtime `state` report and renders the QR over the Sculpt
+desktop (serial: `diag QR ready: binary bytes=22 ...`):
+
+![qr_diag triggering on the live Sculpt desktop](docs/qr_diag_sculpt_triggered.png)
+
+> The QR currently renders small in the top-left of the Sculpt display (it
+> centres full-size on a direct nitpicker, as in the demo, but receives a
+> different viewport from Sculpt's shared `gui` multiplexer). Functionally it
+> triggers and is on-screen; enlarging/centring it within the Sculpt GUI is a
+> cosmetic follow-up.
 
 ### Download a pre-built Sculpt+qr_diag ISO
 
@@ -374,21 +391,16 @@ qemu-system-x86_64 -m 512 -cdrom qr_diag_demo.iso \
 # QR appears after ~5 s; serial prints: "diag QR ready: mailto bytes=... (fmt v3)"
 ```
 
-> **Triggering the QR on the full Sculpt ISO is different — and needs storage.**
-> In the Sculpt image `qr_diag` is deployed as a Sculpt *option* (`option:
-> qr_diag`), which Sculpt's depot-deploy subsystem only starts **after a
-> writable file system (`default_fs_rw`) has been configured**. A plain
-> disk-less QEMU/UTM boot leaves the deploy stalled (the Leitzentrale
-> *Diagnostics* panel shows `depot requires default_fs_rw`), so **no** option
-> child — including `qr_diag` — starts, and adding a `virtio-net-pci` NIC does
-> *not* trigger it (Sculpt starts no NIC driver until you configure networking).
-> To exercise `qr_diag` on the Sculpt ISO you must (1) attach a disk
-> (`-drive file=sculpt.img,format=raw` in QEMU; *New Drive* in UTM) and use it
-> as the system file system in Sculpt's storage UI so the deploy starts, then
-> (2) cause a failure (e.g. configure wired networking onto the unsupported NIC).
-> Because that is interactive, the **demo ISO above is the recommended way to
-> see the QR in QEMU/UTM**. (A storage-free always-on deployment is tracked as
-> future work — see the qr_diag deployment note below.)
+> **On the full Sculpt ISO**, `qr_diag` runs **always-on and storage-free**
+> (deployed into the base runtime by `apply_qr_diag_overlay.sh`; see the
+> deployment note above), so it starts at boot with no disk attached. It shows
+> the QR only when a runtime child actually fails. Note that a `virtio-net-pci`
+> NIC does **not** trigger it — Sculpt starts no NIC driver until you configure
+> networking, so nothing fails. A genuine failure is needed: an unsupported
+> device whose driver crashes, a component that exits non-zero, or resource
+> exhaustion. (The depot-incomplete you see on a disk-less boot is *not* a
+> failure — it is an un-configured child the manager infers, not a crashed one,
+> so `qr_diag` correctly ignores it.)
 
 ### UTM (macOS)
 
@@ -416,10 +428,9 @@ UEFI (OVMF) mode without any firmware changes.
 > ```
 
 > **Tip — seeing the QR under UTM:** boot `qr_diag_demo.iso` — the QR appears
-> automatically after ~5 s, no device setup needed. The full `sculpt_qr.iso`
-> will *not* show the QR from a disk-less boot (its `qr_diag` is storage-gated,
-> as described above); to exercise it there, add a drive in *Settings →
-> Drives → New*, configure it as Sculpt's file system, then trigger a failure.
+> automatically after ~5 s, no device setup needed. On the full `sculpt_qr.iso`,
+> `qr_diag` runs always-on (boots fine disk-less) but only shows the QR on a real
+> component failure — a healthy boot shows the normal Sculpt desktop.
 
 ### Write to a USB stick (real hardware)
 

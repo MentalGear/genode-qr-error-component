@@ -98,6 +98,10 @@ jobs:
           cp ~/genode/repos/gems/sculpt/depot/genodelabs/pubkey   ~/genode/depot/genodelabs/pubkey
           cp ~/genode/repos/gems/sculpt/depot/genodelabs/download ~/genode/depot/genodelabs/download
 
+      # Deploy qr_diag always-on (storage-free), not via depot-deploy option
+      - name: Apply always-on qr_diag overlay
+        run: ./apply_qr_diag_overlay.sh ~/genode
+
       # Sticky-usb_hid source edit (idempotent, self-verifying)
       - name: Apply sticky-usb_hid overlay
         run: ./apply_usb_hid_overlay.sh ~/genode
