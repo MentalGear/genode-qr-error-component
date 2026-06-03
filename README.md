@@ -26,6 +26,7 @@ src/
     main.cc             owns ROMs + timer + trigger/dismiss; uses qr_gfx + diag_model
     target.mk
   app/qr_view/          generic QR component: config text="..." → qr_gfx overlay
+  app/diag_provider/    decoupled: emits qr_view config Report (no rendering)
     main.cc
     target.mk
   server/log_buf/       companion LOG server; buffers recent output as a Report/ROM
@@ -44,10 +45,11 @@ run/
   qr_diag_ac5.run       AC-5: 10 inject/recover cycles → all render correctly
   qr_diag_ac6.run       AC-6: log_buf feeds log tail into QR (fmt v3)
   qr_view_ac1.run       generic qr_view renders config text="..." as a QR
+  qr_split_ac1.run      decoupled diag_provider → report_rom → qr_view renders QR
 DEBUGGING_NOTES.md      Root causes found during 26.05 bring-up + reusable idioms
 PRD.md                  Full product requirements and wire-format specification
 REFACTOR_PLAN.md        Module split (qr_gfx lib + diag_model header + qr_view)
-recipes/                Depot recipes: api/{qr_gfx,diag_model}, src/{qr_diag,qr_view}
+recipes/                Depot recipes: api/{qr_gfx,diag_model}, src/{qr_diag,qr_view,diag_provider}
 build.Dockerfile        Reproduces the CI build environment
 build_sculpt_iso.sh     Local Sculpt-image builder (--usb-hid for the sticky-usb_hid variant)
 apply_usb_hid_overlay.sh   Patches a Genode tree for sticky usb_hid (one main.cc edit)
@@ -75,8 +77,11 @@ else is in-tree.
 # clone this repo next to a checked-out Genode 26.05 tree
 git clone <this-repo> qr_diag
 
-cp -r qr_diag/src/app    ~/genode/repos/world/
-cp -r qr_diag/src/server ~/genode/repos/world/
+cp -r qr_diag/src/app    ~/genode/repos/world/src/
+cp -r qr_diag/src/server ~/genode/repos/world/src/
+cp -r qr_diag/src/lib    ~/genode/repos/world/src/   # qr_gfx library
+cp -r qr_diag/include/.  ~/genode/repos/world/include/
+cp    qr_diag/lib/mk/*.mk ~/genode/repos/world/lib/mk/
 cp    qr_diag/run/*.run  ~/genode/repos/world/run/
 ```
 

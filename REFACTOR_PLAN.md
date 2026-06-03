@@ -63,7 +63,14 @@ binary mode stays internal to the fused `qr_diag`.
 3. [done] Add `qr_view` component (compiles, deployable, wraps `qr_gfx`).
 4. [done] `qr_view` AC test (`run/qr_view_ac1.run`): config `text="..."` → QR;
    asserts "qr_view: QR ready" (also wired into the build-and-test CI).
-5. [todo, optional] decoupled Sculpt option behind a build flag.
+5. [done] decoupled deployment: `app/diag_provider` (retrieval+trigger half;
+   emits the qr_view config as a Report, no rendering) + `run/qr_split_ac1.run`
+   wiring `diag_provider -> report_rom -> qr_view`.  Verified: passes
+   ("diag_provider: emitted qr_view config" -> "qr_view: QR ready"); wired into
+   CI.  The decoupled model is thus proven as separate components; packaging it
+   into the Sculpt runtime behind a `build_sculpt_iso.sh --split` flag is the
+   only remaining sub-item (pure packaging of the same, now-verified wiring) and
+   is left out since the fused `qr_diag` is the recommended default.
 6. [done] depot recipes: `recipes/api/qr_gfx`, `recipes/api/diag_model`,
    `recipes/src/qr_diag`, `recipes/src/qr_view` (content.mk + used_apis + hash).
    Verified with `tool/depot/create genodelabs/src/{qr_diag,qr_view}
