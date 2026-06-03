@@ -159,11 +159,24 @@ renders the QR; serial: `diag QR ready: mailto bytes=304 modules=61 (fmt v3)`:
 
 **On the always-on Sculpt image** — booted disk-less in QEMU, `qr_diag` starts at
 boot and stays healthy while everything is fine (no false QR). When a runtime
-child genuinely fails (here a child forced to `state="incomplete"`), `qr_diag`
-detects it from the runtime `state` report and renders the QR **above the
-leitzentrale**, with a red **`[x]` dismiss button** (serial: `diag QR ready: ...`):
+child genuinely fails (here a child forced to fail), `qr_diag` detects it from
+the runtime `state` report and renders the QR **above the leitzentrale**, with a
+red **`[x]` dismiss button** (serial: `diag QR ready: mailto bytes=142 …`):
 
 ![qr_diag triggering above the leitzentrale, with a dismiss button](docs/qr_diag_sculpt_triggered.png)
+
+The Sculpt deployment encodes the QR as a **`mailto:` link** (`encode_mode=
+"mailto"`), so scanning it opens a pre-filled email — no app or server needed.
+Decoding the QR above with `zbarimg` yields a valid mailto URL:
+
+```
+mailto:support@example.com?subject=Genode+diagnostic+report&body=qr_diag+diagnostic+report%0Auptime%3A+2520+ms%0AFAIL+report_rom+%28exit+-1%29
+```
+
+i.e. recipient + subject + a percent-encoded body (*"qr_diag diagnostic report /
+uptime: 2520 ms / FAIL report_rom (exit -1)"*). **Change the placeholder
+`mailto_to="support@example.com"` in `apply_qr_diag_overlay.sh` to your real
+error-collection address.**
 
 Design of the on-screen frame (all in `apply_qr_diag_overlay.sh` + the qr_diag
 GUI code):
