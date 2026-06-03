@@ -244,6 +244,29 @@ when `usb_hid` actually binds a HID input device, e.g. the serial log shows:
 
 ![Sculpt OS booted in QEMU with sticky usb_hid](docs/sculpt_usbhid_boot.png)
 
+#### Interactive input verification (QEMU)
+
+Binding is necessary but not sufficient, so the input path was also exercised
+*end to end* by injecting real HID events over QEMU's QMP socket (they travel
+through the emulated USB device → `usb_hid` → `event_filter` → the Leitzentrale
+GUI) and screenshotting the result.
+
+**Mouse — motion and click both drive the GUI.** Moving the USB mouse relocates
+the on-screen pointer, and clicking the "Files" tab switches the Leitzentrale
+from the component graph to the file-system browser:
+
+| 1. Components view, pointer centred | 2. Pointer moved (top-left) | 3. After clicking "Files" |
+|---|---|---|
+| ![](docs/input_1_components.png) | ![](docs/input_2_cursor_moved.png) | ![](docs/input_3_files_clicked.png) |
+
+**Keyboard.** The USB keyboard enumerates and binds in `usb_hid` on the same
+session as the mouse (serial: `Connected device: input1 (... USB Keyboard ...)`,
+`hid-generic ...: input: USB HID v1.11 Keyboard`). A *visible* keystroke demo
+isn't possible in the bare Sculpt shell — it has no text field that echoes
+characters and Genode doesn't log keypresses — but key events traverse the exact
+`usb_hid → event_filter` path just proven to deliver the mouse's motion and
+button events.
+
 #### Out of scope: the 2011 MacBook internal trackpad (`bcm5974`)
 
 The internal trackpad of a 2011 MacBook uses a proprietary protocol driven by
