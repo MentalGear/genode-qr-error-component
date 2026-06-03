@@ -20,6 +20,15 @@ on:
         type: choice
         options: ["true", "false"]
 
+# Default shell for every `run:` step.  The `-o pipefail` is critical: without
+# it (GitHub's default is `bash -e {0}`), a command piped into `tee` reports
+# tee's exit code, so a failed compile inside `cmd | tee log` is silently
+# swallowed and the step goes green.  That false-green previously hid a
+# base-hw-pc build failure until `make` tripped over the missing archive.
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
@@ -36,7 +45,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential git make gcc g++ \
-            libncurses-dev expect xz-utils flex bison gperf gawk \
+            libncurses-dev expect xz-utils flex libfl2 bison gperf gawk \
             e2fsprogs gdisk mtools dosfstools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
@@ -73,12 +82,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/genode
-          key: genode-src-26.05
+          # Distinct key from the sculpt-image job so the two jobs don't share
+          # (and clobber) each other's build dir / depot inside ~/genode.
+          key: genode-src-bt-sculpt-26.04
 
       - name: Clone Genode sources
         if: steps.cache-genode.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch 26.05 \
+          git clone --depth 1 --branch sculpt-26.04 \
             https://codeberg.org/genodelabs/genode.git ~/genode
 
       # ------------------------------------------------------------------ #
@@ -86,8 +97,11 @@ jobs:
       # ------------------------------------------------------------------ #
       - name: Install component sources
         run: |
-          cp -r src/app    ~/genode/repos/world/
-          cp -r src/server ~/genode/repos/world/
+          # Genode resolves target 'app/qr_diag' as src/app/qr_diag/target.mk
+          # inside a repo — sources must live under repos/world/src/.
+          mkdir -p ~/genode/repos/world/src
+          cp -r src/app    ~/genode/repos/world/src/
+          cp -r src/server ~/genode/repos/world/src/
 
           mkdir -p ~/genode/repos/world/run
           cp run/*.run ~/genode/repos/world/run/
@@ -103,10 +117,27 @@ jobs:
             cd ~/genode && ./tool/create_builddir x86_64
           fi
 
-          # Enable repos/world (contains qr_diag + log_buf).
-          sed -i \
-            's|^#REPOSITORIES += .*world.*|REPOSITORIES += $(GENODE_DIR)/repos/world|' \
+          # Enable ALL repos (wildcard scan ignores non-existent paths).  The
+          # demo scenario pulls wm/window_layouter/decorator from repos/gems,
+          # not just repos/world — enabling only world failed at those targets.
+          sed -i 's|^#REPOSITORIES += |REPOSITORIES += |' \
             ~/genode/build/x86_64/etc/build.conf
+          grep -q 'repos/world' ~/genode/build/x86_64/etc/build.conf || \
+            echo 'REPOSITORIES += $(GENODE_DIR)/repos/world' >> \
+              ~/genode/build/x86_64/etc/build.conf
+
+          # Runners are headless and this qemu build has no SDL; the AC run
+          # scripts only read serial output, so switch QEMU to a null display.
+          sed -i 's|QEMU_OPT += -display sdl|QEMU_OPT += -display none|' \
+            ~/genode/build/x86_64/etc/build.conf
+
+      # The AC run scripts build a bootable .iso (qr_diag_acN.iso) and boot it
+      # in QEMU; the ISO bootloader needs the grub2 port.  (Only the sculpt-image
+      # job prepared it before — this job's AC tests failed at "install
+      # bootloader" without it.)  Fast: just a git clone of a prebuilt boot tree.
+      - name: Prepare grub2 port for AC-test ISO bootloader
+        run: |
+          cd ~/genode && ./tool/ports/prepare_port grub2
 
       # ------------------------------------------------------------------ #
       # 6. Compile-only smoke test (fastest feedback on API breakage)       #
@@ -239,7 +270,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential git make gcc g++ \
-            libncurses-dev expect xz-utils flex bison gperf gawk \
+            libncurses-dev expect xz-utils flex libfl2 bison gperf gawk \
             e2fsprogs gdisk mtools dosfstools xorriso \
             grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 \
@@ -326,7 +357,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/genode/depot/genodelabs
-          key: genode-depot-sculpt-26.04-v3
+          key: genode-depot-sculpt-26.04-v4
 
       - name: Download pkg depot archives from depot.genode.org
         if: steps.cache-depot.outputs.cache-hit != 'true'
