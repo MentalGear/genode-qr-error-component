@@ -38,6 +38,8 @@
 #include <util/reconstructible.h>
 #include <util/string.h>
 #include <gui_session/connection.h>
+#include <input/event.h>
+#include <input/keycodes.h>
 #include <timer_session/connection.h>
 #include <os/pixel_rgb888.h>
 #include <os/surface.h>
@@ -113,6 +115,7 @@ struct Qr_diag::Main
 		qrcodegen_Ecc  ecc         = qrcodegen_Ecc_QUARTILE;
 		bool report_build_info = false;         /* opt-in: see build_info note */
 		bool report_log = false;                /* opt-in: route log_buf ROM as "log" */
+		bool use_panorama = false;              /* opt-in: size from "panorama" ROM */
 		bool mailto_mode = false;               /* test mode: encode_mode="mailto" */
 		/* Recipient address for mailto: mode. iOS Camera requires a recipient
 		 * to open Mail; without one it shows "Add to Contact" instead. */
@@ -141,6 +144,17 @@ struct Qr_diag::Main
 	 * terminal in Genode 26.05. */
 	Constructible<Attached_rom_dataspace> _log_rom { };
 
+	/* ---- optional panorama ROM: real physical screen geometry ----
+	 * Gui::Connection::info() reports only THIS session's view bounding box
+	 * (0x0 before a view exists), so it cannot size a first-shown fullscreen
+	 * overlay.  A nitpicker with 'report panorama="yes"' (Sculpt's gui) publishes
+	 * a "panorama" report whose top-level node carries the screen width/height --
+	 * the idiomatic way to learn the screen size (the sculpt manager reads
+	 * "report -> gui/panorama" the same way).  Opened only on config opt-in
+	 * (screen="panorama") because a denied session is terminal; the standalone
+	 * demo omits it and falls back to info(). */
+	Constructible<Attached_rom_dataspace> _panorama_rom { };
+
 	Timer::Connection  _timer { _env };
 	Gui::Connection    _gui   { _env, "qr_diag" };
 
@@ -152,6 +166,19 @@ struct Qr_diag::Main
 	Constructible<Attached_dataspace> _fb { };
 	int _last_px = 0;                            /* re-buffer only on change */
 	Genode::uint64_t _last_sig = 0;              /* skip identical renders */
+
+	/* ---- dismiss button -------------------------------------------------
+	 * The QR is a raw, robust overlay (no window manager, so it still shows
+	 * when a failure stops the leitzentrale/wm from coming up).  To let the
+	 * user clear a *minor* error and keep working, qr_diag draws its own small
+	 * "[x]" button and handles the click via its GUI input session.  Once
+	 * dismissed, the same failure set stays hidden; a *different* failure (or
+	 * the failure clearing and recurring) shows the QR again. */
+	Signal_handler<Main> _input_handler { _env.ep(), *this, &Main::_handle_input };
+	Gui::Point _ptr         { 0, 0 };   /* last pointer pos (screen coords)   */
+	Gui::Rect  _close_rect  { { 0, 0 }, { 0, 0 } }; /* button hit box (screen) */
+	Gui::Point _view_origin { 0, 0 };   /* current view origin (screen)       */
+	Genode::uint64_t _dismissed_sig = 0;/* failure signature the user cleared */
 
 	/* scratch */
 	static constexpr Genode::size_t RAW_MAX = 512;   /* raw bundle; fits any v<=15 QR */
@@ -187,8 +214,36 @@ struct Qr_diag::Main
 		_config.sigh(_config_handler);
 		_handle_config();   /* load tunables and resolve build_info opt-in */
 
+		_gui.input.sigh(_input_handler);  /* clicks on the dismiss button */
+
 		_state_rom.sigh(_state_handler);
 		_handle_state();    /* evaluate current state at startup */
+	}
+
+	/* Track the pointer and dismiss when the user clicks the [x] button (or
+	 * presses Esc).  Only meaningful while a QR view is shown. */
+	void _handle_input()
+	{
+		bool dismiss = false;
+		_gui.input.for_each_event([&] (Input::Event const &ev) {
+			ev.handle_absolute_motion([&] (int x, int y) {
+				_ptr = Gui::Point { x, y }; });
+			ev.handle_press([&] (Input::Keycode key, Genode::Codepoint) {
+				if (!_view.constructed()) return;
+				if (key == Input::KEY_ESC) dismiss = true;
+				if (key == Input::BTN_LEFT && _close_rect.contains(_ptr))
+					dismiss = true; });
+		});
+		if (dismiss) _dismiss();
+	}
+
+	void _dismiss()
+	{
+		if (!_view.constructed()) return;
+		_dismissed_sig = _last_sig;   /* keep this failure set hidden */
+		_view.destruct();
+		log("qr_diag: dismissed by user (failures persist; "
+		    "QR returns on a different failure)");
 	}
 
 	/* Re-read tunables on config change and (de)activate the optional
@@ -215,6 +270,47 @@ struct Qr_diag::Main
 		 */
 		_ver_rom.conditional(_cfg.report_build_info, _env, "build_info");
 		_log_rom.conditional(_cfg.report_log,        _env, "log");
+		_panorama_rom.conditional(_cfg.use_panorama, _env, "panorama");
+	}
+
+	/* Yield the physical screen (sw, sh) to 'fn', if it can be determined.
+	 *
+	 * A <panorama> node carries the screen geometry either as top-level
+	 * width/height or, when composed of capture regions, in <capture> sub-nodes
+	 * -- we take the bounding box of whichever is present.  We try the panorama
+	 * report first (the idiomatic source; the sculpt manager reads it too) and
+	 * fall back to the Gui session info().  Sculpt's *runtime* gui is a managed
+	 * capture and may report an empty panorama to its clients; then neither
+	 * source yields a size and 'fn' is not called, so the caller keeps its
+	 * configured scale (set large via module_px) and renders at the origin.  On
+	 * a framebuffer-owning nitpicker (the standalone demo, and typically real
+	 * hardware) the size is available and the QR is centred. */
+	static void _screen_of(Node const &n, auto const &fn)
+	{
+		int w = (int)n.attribute_value("width",  0U);
+		int h = (int)n.attribute_value("height", 0U);
+		if (w <= 0 || h <= 0) {          /* derive from capture sub-nodes */
+			int x1 = 0, y1 = 0;
+			n.for_each_sub_node("capture", [&] (Node const &c) {
+				x1 = max(x1, (int)c.attribute_value("xpos",  0U)
+				           + (int)c.attribute_value("width", 0U));
+				y1 = max(y1, (int)c.attribute_value("ypos",  0U)
+				           + (int)c.attribute_value("height",0U)); });
+			w = x1; h = y1;
+		}
+		if (w > 0 && h > 0) fn(w, h);
+	}
+
+	void _with_screen(auto const &fn)
+	{
+		bool got = false;
+		auto once = [&] (int w, int h) { if (!got) { got = true; fn(w, h); } };
+		if (_panorama_rom.constructed()) {
+			_panorama_rom->update();
+			_screen_of(_panorama_rom->node(), once);
+		}
+		if (!got)
+			_gui.with_info_node([&] (Node const &info) { _screen_of(info, once); });
 	}
 
 	void _load_config()
@@ -228,6 +324,7 @@ struct Qr_diag::Main
 		                       (Genode::uint64_t)(_cfg.debounce_us/1000)) * 1000;
 		_cfg.report_build_info = c.attribute_value("report_build_info", false);
 		_cfg.report_log  = c.attribute_value("report_log",        false);
+		_cfg.use_panorama = c.attribute_value("screen", String<12>()) == "panorama";
 		_cfg.mailto_mode = c.attribute_value("encode_mode", String<8>("binary")) == "mailto";
 		_cfg.mailto_to   = c.attribute_value("mailto_to", String<64>());
 		String<4> const e = c.attribute_value("ecc", String<4>("Q"));
@@ -466,11 +563,16 @@ struct Qr_diag::Main
 		});
 
 		if (n == 0) {
-			_last_sig = 0;   /* reset: failed→healthy→failed must re-render */
+			_last_sig = 0;       /* reset: failed→healthy→failed must re-render */
+			_dismissed_sig = 0;  /* a cleared failure may legitimately recur    */
+			if (_view.constructed()) _view.destruct();
 			log("qr_diag: healthy, no failure detected");
 			return;
 		}
-		if (sig == _last_sig) return;               /* unchanged -> skip */
+		if (sig == _dismissed_sig) {                /* user cleared this set   */
+			_last_sig = sig; return; }
+		if (sig == _last_sig && _view.constructed())/* unchanged, already shown */
+			return;
 		_last_sig = sig;
 
 		_debounce.schedule(Genode::Microseconds { _cfg.debounce_us }); /* settle, then _render_now */
@@ -544,10 +646,7 @@ struct Qr_diag::Main
 		 * shrink scale to fit; floor of 1 px/module so it always renders */
 		int s = (int)_cfg.scale;
 		int origin_x = 0, origin_y = 0;
-		_gui.with_info_node([&](Genode::Node const &info) {
-			int const sw = (int)info.attribute_value("width",  0U);
-			int const sh = (int)info.attribute_value("height", 0U);
-			if (sw <= 0 || sh <= 0) return;
+		_with_screen([&](int sw, int sh) {
 			int const avail_w = sw * 4 / 5;          /* 80% of screen width  */
 			int const avail_h = sh * 4 / 5 - text_h; /* 80% of screen height, minus header */
 			int const max_s = min(avail_w, avail_h) / (modules + 2*q);
@@ -577,6 +676,7 @@ struct Qr_diag::Main
 			    Gui::Rect(Gui::Point(origin_x, origin_y), Gui::Area(w, h)));
 		else
 			_view->front();
+		_view_origin = Gui::Point(origin_x, origin_y);
 
 		Pixel_rgb888 *const pixels = _fb->local_addr<Pixel_rgb888>();
 		Pixel_rgb888  const white(255, 255, 255);
@@ -609,6 +709,30 @@ struct Qr_diag::Main
 				if (dark)
 					pixels[(qr_y0 + y) * w + (qr_x0 + x)] = black;
 			}
+
+		/* dismiss button: a red [x] in the top-right corner.  Clicking it (or
+		 * pressing Esc) hides the QR -- see _handle_input/_dismiss.  Drawn last
+		 * so it sits above the header. */
+		{
+			int const cb    = max(font_h + 6, 18);
+			int const cb_x0 = max(0, w - cb - 4);
+			int const cb_y0 = 4;
+			Pixel_rgb888 const red(210, 50, 50);
+			for (int y = 0; y < cb; y++)
+				for (int x = 0; x < cb; x++) {
+					int const px = cb_x0 + x, py = cb_y0 + y;
+					if (px >= 0 && py >= 0 && px < w && py < h)
+						pixels[py * w + px] = red;
+				}
+			Genode::Surface<Pixel_rgb888> surface(pixels, Gui::Area(w, h));
+			Text_painter::paint(surface,
+			    Text_painter::Position(cb_x0 + (cb - _text_w("x")) / 2,
+			                           cb_y0 + (cb - font_h) / 2),
+			    _font, Genode::Color::rgb(255, 255, 255), "x");
+			_close_rect = Gui::Rect(Gui::Point(_view_origin.x + cb_x0,
+			                                   _view_origin.y + cb_y0),
+			                        Gui::Area((unsigned)cb, (unsigned)cb));
+		}
 
 		_gui.framebuffer.refresh({ { 0, 0 }, Gui::Area { (unsigned)w, (unsigned)h } });
 	}

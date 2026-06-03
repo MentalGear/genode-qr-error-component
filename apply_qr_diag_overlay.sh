@@ -55,12 +55,13 @@ else
 import sys
 path = sys.argv[1]
 block = """+ child qr_diag | binary: qr_diag | ram: 8M | caps: 200 | priority: driver
-  + config | version_cap: 12 | ecc: Q | debounce_ms: 750
+  + config | version_cap: 12 | ecc: Q | debounce_ms: 750 | screen: panorama | module_px: 10
   + connect
-    + gui             | + child gui
+    + gui             | + child gui    | label: qr_diag
     + rom state       | + child report | label: report -> state
     + rom pci         | + child report | label: report -> platform/devices
     + rom usb_devices | + child report | label: report -> usb/devices
+    + rom panorama    | + child report | label: report -> gui/panorama
     + rom qr_diag     | + parent
     + rom ld.lib.so   | + parent
 
@@ -76,9 +77,47 @@ PY
     echo "    inserted '+ child qr_diag' before '+ child network'."
 fi
 
+# ---------------------------------------------------------------------------
+# GUI placement: route qr_diag's GUI session into the top-most "overlay" domain
+# (layer 0) so the QR is drawn ABOVE the leitzentrale (layer 3) and desktop, and
+# -- because that domain is "content: client" with no width/height -- receives
+# the full screen rect, so the QR sizes and centres correctly.  Without this,
+# the unmatched "qr_diag" label falls through to the colour-only "default"
+# domain (layer 6, behind everything, no client screen), and the QR renders
+# small in the top-left corner.  Mirrors how the leitzentrale itself is placed
+# (explicit gui-session label + matching nitpicker policy).
+GUI="${GENODE_DIR}/repos/gems/sculpt/gui/default"
+echo "==> Placing qr_diag GUI in the top 'overlay' domain via: ${GUI}"
+[[ -f "${GUI}" ]] || { echo "ERROR: missing ${GUI}" >&2; exit 1; }
+
+if grep -q 'label: qr_diag | domain: overlay' "${GUI}"; then
+    echo "    policy already present -- nothing to do."
+else
+    grep -q '^+ default-policy | domain: default' "${GUI}" || {
+        echo "ERROR: anchor '+ default-policy | domain: default' not found in ${GUI}" >&2; exit 2; }
+    grep -q '^+ domain overlay ' "${GUI}" || {
+        echo "ERROR: 'overlay' domain not found in ${GUI}" >&2; exit 2; }
+    python3 - "${GUI}" <<'PY'
+import sys
+path = sys.argv[1]
+lines = open(path).read().splitlines(keepends=True)
+out, done = [], False
+for ln in lines:
+    if not done and ln.startswith("+ default-policy | domain: default"):
+        out.append("+ policy | label: qr_diag | domain: overlay\n"); done = True
+    out.append(ln)
+open(path, "w").writelines(out)
+PY
+    echo "    inserted qr_diag -> overlay policy before default-policy."
+fi
+
 # Verify
 grep -q '^+ child qr_diag | binary: qr_diag' "${OPT}" \
     || { echo "ERROR: verification failed -- qr_diag child not present" >&2; exit 3; }
 grep -q 'rom state       | + child report | label: report -> state' "${OPT}" \
     || { echo "ERROR: verification failed -- state route missing" >&2; exit 3; }
+grep -q '+ gui             | + child gui    | label: qr_diag' "${OPT}" \
+    || { echo "ERROR: verification failed -- qr_diag gui label missing" >&2; exit 3; }
+grep -q 'label: qr_diag | domain: overlay' "${GUI}" \
+    || { echo "ERROR: verification failed -- qr_diag overlay policy missing" >&2; exit 3; }
 echo "==> qr_diag overlay applied and verified successfully."

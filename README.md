@@ -160,16 +160,32 @@ renders the QR; serial: `diag QR ready: mailto bytes=304 modules=61 (fmt v3)`:
 **On the always-on Sculpt image** — booted disk-less in QEMU, `qr_diag` starts at
 boot and stays healthy while everything is fine (no false QR). When a runtime
 child genuinely fails (here a child forced to `state="incomplete"`), `qr_diag`
-detects it from the runtime `state` report and renders the QR over the Sculpt
-desktop (serial: `diag QR ready: binary bytes=22 ...`):
+detects it from the runtime `state` report and renders the QR **above the
+leitzentrale**, with a red **`[x]` dismiss button** (serial: `diag QR ready: ...`):
 
-![qr_diag triggering on the live Sculpt desktop](docs/qr_diag_sculpt_triggered.png)
+![qr_diag triggering above the leitzentrale, with a dismiss button](docs/qr_diag_sculpt_triggered.png)
 
-> The QR currently renders small in the top-left of the Sculpt display (it
-> centres full-size on a direct nitpicker, as in the demo, but receives a
-> different viewport from Sculpt's shared `gui` multiplexer). Functionally it
-> triggers and is on-screen; enlarging/centring it within the Sculpt GUI is a
-> cosmetic follow-up.
+Design of the on-screen frame (all in `apply_qr_diag_overlay.sh` + the qr_diag
+GUI code):
+
+* **Above the leitzentrale** — a nitpicker policy places qr_diag's GUI session
+  in the top-most `overlay` domain (layer 0), so the QR overlays everything,
+  including the management UI. It is a *raw* nitpicker overlay (no window
+  manager), deliberately: a fail-time diagnostic must still render even if the
+  failure stopped the `wm`/leitzentrale from coming up — it only needs nitpicker.
+* **Sizing** — Sculpt's *runtime* gui is a `managed: yes` capture and reports an
+  empty panorama to its clients, so the screen size often isn't available there
+  to auto-scale (it is on a framebuffer-owning nitpicker, e.g. the demo and
+  typically real hardware). The deployment therefore sets a large fixed
+  `module_px`; when a screen size *is* available the QR also centres.
+* **Dismissible** — qr_diag draws its own `[x]` button and handles the click via
+  its GUI input session. Clicking it (or pressing Esc while focused) hides the
+  QR so the user can keep working after a *minor* error; the same failure set
+  stays hidden, and a *different* failure (or the failure clearing and recurring)
+  shows it again. After dismissing, the Sculpt desktop returns — note the
+  **`qr diag`** node now present in the component graph:
+
+![Sculpt desktop after dismissing the QR; qr_diag runs as a runtime child](docs/qr_diag_dismissed.png)
 
 ### Download a pre-built Sculpt+qr_diag ISO
 
