@@ -129,24 +129,30 @@ The Sculpt image build is intentionally not run on every push (it downloads
 5. Once finished, download **sculpt-qr-iso** from the Artifacts section.
 
 `run/sculpt_qr.run` builds a real **Sculpt 26.05** system image for x86-64 PC
-with `qr_diag` permanently embedded and auto-started. No keyboard, pointer,
-or network is needed — when any runtime child exits non-zero or becomes
-`state="incomplete"`, the QR window appears automatically over the Sculpt
-desktop.
+with the `qr_diag` binary included and registered as a Sculpt *option*
+(`option: qr_diag`). When `qr_diag` is running and any runtime child exits
+non-zero or becomes `state="incomplete"`, it renders the QR over the desktop —
+no keyboard, pointer, or network required at that point.
 
-### How failures happen naturally
+> **Deployment note (verified in QEMU).** `qr_diag` is wired through Sculpt's
+> depot-deploy subsystem, which only activates once a writable file system
+> (`default_fs_rw`) is configured. On a disk-less QEMU/UTM boot that subsystem
+> stays stalled (Leitzentrale *Diagnostics*: `depot requires default_fs_rw`), so
+> `qr_diag` — like every other deploy option — does **not** start, and the QR
+> will not appear no matter what device you attach. To see `qr_diag` trigger on
+> the Sculpt ISO you must first give Sculpt storage (attach a disk and select it
+> as the system file system); see [Running an ISO](#running-an-iso-in-qemu-or-utm).
+> An always-on, storage-free deployment (matching `qr_diag`'s offline purpose) is
+> future work. The self-contained **`qr_diag_demo.iso`** has no such gating and
+> is the reliable way to see the QR under QEMU/UTM.
 
-**On real hardware**: boot the ISO on a machine with a NIC, audio card, or
-peripheral that Genode's drivers do not support. The driver probe times out,
-the runtime init marks the child as failed, and `qr_diag` shows the QR within
-`debounce_ms` (750 ms default).
+### Proof: the QR triggers (qr_diag_demo.iso)
 
-**In QEMU**: pass a device model that Sculpt has no driver for, for example:
+Booting `qr_diag_demo.iso` (canned failures injected at 5 s) renders the QR with
+no NIC, disk, or other setup — serial prints `diag QR ready: mailto bytes=304
+modules=61 (fmt v3)`:
 
-```sh
-qemu-system-x86_64 -m 512 -cdrom sculpt_qr.iso -serial stdio \
-  -device virtio-net-pci   # no virtio-net driver in Sculpt → NIC probe fails
-```
+![qr_diag rendering the diagnostic QR in QEMU](docs/qr_diag_demo_qr.png)
 
 ### Download a pre-built Sculpt+qr_diag ISO
 
@@ -177,9 +183,10 @@ make -C build/x86_64 run/sculpt_qr KERNEL=hw BOARD=pc \
 Boot the ISO — see [Running an ISO in QEMU or UTM](#running-an-iso-in-qemu-or-utm) for full instructions.
 
 ```sh
-# quick QEMU launch (trigger failure with -device virtio-net-pci)
+# quick QEMU launch (boots the Sculpt desktop; qr_diag stays dormant until
+# storage is configured — see the deployment note above)
 qemu-system-x86_64 -m 512 -cdrom build/x86_64/var/run/sculpt_qr.iso \
-  -machine q35 -serial stdio -no-reboot
+  -machine q35 -cpu Skylake-Client -serial stdio -no-reboot
 ```
 
 ### Sculpt image with sticky `usb_hid` (iMac 2019 + wired Apple HID)
@@ -357,22 +364,31 @@ qemu-system-x86_64 \
   -no-reboot
 ```
 
-The QR window appears in the QEMU display after ~5 s (demo ISO) or after
-Sculpt boots and a driver probe fails (Sculpt ISO). Serial output goes to your
-terminal so you can see `diag QR ready` log lines.
-
-To trigger a failure in the **Sculpt ISO** pass a device Genode has no driver
-for:
+The QR window appears in the QEMU display after ~5 s for the **demo ISO**
+(`qr_diag_demo.iso`), which injects canned failures and needs no NIC, disk, or
+other configuration — this is the reliable way to see the QR under QEMU/UTM:
 
 ```sh
-qemu-system-x86_64 \
-  -m 512 \
-  -cdrom sculpt_qr.iso \
-  -machine q35 \
-  -device virtio-net-pci \
-  -serial stdio \
-  -no-reboot
+qemu-system-x86_64 -m 512 -cdrom qr_diag_demo.iso \
+  -machine q35 -cpu Skylake-Client -vga std -serial stdio -no-reboot
+# QR appears after ~5 s; serial prints: "diag QR ready: mailto bytes=... (fmt v3)"
 ```
+
+> **Triggering the QR on the full Sculpt ISO is different — and needs storage.**
+> In the Sculpt image `qr_diag` is deployed as a Sculpt *option* (`option:
+> qr_diag`), which Sculpt's depot-deploy subsystem only starts **after a
+> writable file system (`default_fs_rw`) has been configured**. A plain
+> disk-less QEMU/UTM boot leaves the deploy stalled (the Leitzentrale
+> *Diagnostics* panel shows `depot requires default_fs_rw`), so **no** option
+> child — including `qr_diag` — starts, and adding a `virtio-net-pci` NIC does
+> *not* trigger it (Sculpt starts no NIC driver until you configure networking).
+> To exercise `qr_diag` on the Sculpt ISO you must (1) attach a disk
+> (`-drive file=sculpt.img,format=raw` in QEMU; *New Drive* in UTM) and use it
+> as the system file system in Sculpt's storage UI so the deploy starts, then
+> (2) cause a failure (e.g. configure wired networking onto the unsupported NIC).
+> Because that is interactive, the **demo ISO above is the recommended way to
+> see the QR in QEMU/UTM**. (A storage-free always-on deployment is tracked as
+> future work — see the qr_diag deployment note below.)
 
 ### UTM (macOS)
 
@@ -399,11 +415,11 @@ UEFI (OVMF) mode without any firmware changes.
 >   -machine q35 -serial stdio -no-reboot
 > ```
 
-> **Tip — trigger failures in the Sculpt ISO under UTM:**
-> Open the VM settings → **Devices → New Device → Network**.
-> Set the emulated card to **VirtIO** (or any model Sculpt lacks a driver
-> for). Save and start the VM; the NIC probe will fail within ~30 s and
-> `qr_diag` will show the QR.
+> **Tip — seeing the QR under UTM:** boot `qr_diag_demo.iso` — the QR appears
+> automatically after ~5 s, no device setup needed. The full `sculpt_qr.iso`
+> will *not* show the QR from a disk-less boot (its `qr_diag` is storage-gated,
+> as described above); to exercise it there, add a drive in *Settings →
+> Drives → New*, configure it as Sculpt's file system, then trigger a failure.
 
 ### Write to a USB stick (real hardware)
 
