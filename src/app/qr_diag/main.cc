@@ -642,22 +642,28 @@ struct Qr_diag::Main
 			text_w = max(text_w, _text_w(header.l[i].string()));
 		int const text_h = pad + (int)header.n * font_h + pad;
 
-		/* pick scale: cap window at 80% of each screen dimension, then
-		 * shrink scale to fit; floor of 1 px/module so it always renders */
-		int s = (int)_cfg.scale;
+		/* Pick the module scale and origin.
+		 *
+		 * Priority: the QR must never be too large for the screen.  When a
+		 * screen size is available we size the QR to ~70% of the smaller usable
+		 * dimension (so it always fits, with margin) capped at SCALE_MAX px per
+		 * module (so it is not absurd on a huge display), then centre it.  When
+		 * the size is NOT available (Sculpt's runtime gui usually reports an
+		 * empty panorama to clients), we fall back to the configured 'module_px'
+		 * -- kept conservative in the deployment so it fits even a small screen
+		 * -- and render at the origin. */
+		int const SCALE_MAX = 16;
+		int s = max(1, (int)_cfg.scale);   /* conservative fallback */
 		int origin_x = 0, origin_y = 0;
 		_with_screen([&](int sw, int sh) {
-			int const avail_w = sw * 4 / 5;          /* 80% of screen width  */
-			int const avail_h = sh * 4 / 5 - text_h; /* 80% of screen height, minus header */
-			int const max_s = min(avail_w, avail_h) / (modules + 2*q);
-			if (max_s >= 1 && max_s < s) s = max_s;
-			/* centre after scale is known */
+			int const usable = min(sw, max(1, sh - text_h));
+			int const fit_s  = (usable * 7 / 10) / (modules + 2*q);
+			s = max(1, min(fit_s, SCALE_MAX));
 			int const qw = max((modules + 2*q) * s, text_w + 2*pad);
 			int const qh = text_h + (modules + 2*q) * s;
-			if (sw > qw) origin_x = (sw - qw) / 2;
-			if (sh > qh) origin_y = (sh - qh) / 2;
+			origin_x = max(0, (sw - qw) / 2);
+			origin_y = max(0, (sh - qh) / 2);
 		});
-		s = max(s, 1);
 
 		int const qr_px = (modules + 2*q) * s;
 		int const w = max(qr_px, text_w + 2*pad);

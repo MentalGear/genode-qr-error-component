@@ -55,7 +55,7 @@ else
 import sys
 path = sys.argv[1]
 block = """+ child qr_diag | binary: qr_diag | ram: 8M | caps: 200 | priority: driver
-  + config | version_cap: 12 | ecc: Q | debounce_ms: 750 | screen: panorama | module_px: 10
+  + config | version_cap: 12 | ecc: Q | debounce_ms: 750 | screen: panorama | module_px: 8
   + connect
     + gui             | + child gui    | label: qr_diag
     + rom state       | + child report | label: report -> state
