@@ -1,0 +1,79 @@
+# qr_view_ac1.run -- qr_view renders the text from its config as a QR.
+#
+# Pass condition: "qr_view: QR ready" appears within 30 s.  Exercises the
+# reusable qr_gfx library through the generic qr_view component (no diagnostics).
+#
+# Run: make -C build/x86_64 run/qr_view_ac1 KERNEL=hw BOARD=pc
+
+build {
+	core init timer lib/ld
+	server/report_rom
+	server/nitpicker
+	driver/framebuffer/boot
+	app/qr_view
+}
+
+create_boot_directory
+
+install_config {
+<config verbose="no">
+	<parent-provides>
+		<service name="ROM"/>  <service name="PD"/>   <service name="RM"/>
+		<service name="CPU"/>  <service name="LOG"/>  <service name="IRQ"/>
+		<service name="IO_MEM"/> <service name="IO_PORT"/>
+	</parent-provides>
+	<default-route> <any-service> <parent/> <any-child/> </any-service> </default-route>
+	<default caps="120"/>
+
+	<start name="timer" ram="2M">
+		<provides><service name="Timer"/></provides>
+	</start>
+
+	<start name="nitpicker" caps="200" ram="8M">
+		<provides> <service name="Gui"/> <service name="Capture"/> </provides>
+		<config>
+			<capture/>
+			<report pointer="no"/>
+			<domain name="default" layer="2" content="client" label="no"/>
+			<default-policy domain="default"/>
+		</config>
+		<route> <any-service> <parent/> <any-child/> </any-service> </route>
+	</start>
+
+	<start name="fb" caps="120" ram="16M">
+		<binary name="boot_fb"/>
+		<route>
+			<service name="Capture"> <child name="nitpicker"/>  </service>
+			<service name="Report">  <child name="report_rom"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+
+	<start name="report_rom" caps="200" ram="4M">
+		<provides> <service name="Report"/> <service name="ROM"/> </provides>
+		<config verbose="no">
+			<policy label="fb -> connectors" report="fb -> connectors"/>
+		</config>
+	</start>
+
+	<!-- payload comes from the config; renders any text as a QR -->
+	<start name="qr_view" caps="200" ram="8M">
+		<config version_cap="20" ecc="L" module_px="4"
+		        text="https://genode.org/qr_view-test">
+			<header text="Scan this test QR"/>
+		</config>
+		<route>
+			<service name="Gui">    <child name="nitpicker"/>  </service>
+			<service name="Timer">  <child name="timer"/>      </service>
+			<service name="Report"> <child name="report_rom"/> </service>
+			<any-service> <parent/> <any-child/> </any-service>
+		</route>
+	</start>
+</config>
+}
+
+build_boot_image [build_artifacts]
+
+append qemu_args " -m 512 -serial stdio "
+
+run_genode_until {qr_view: QR ready.*\n} 30

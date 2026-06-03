@@ -1,21 +1,25 @@
 /*
  * \brief  Generic on-screen QR component
- * \detail Renders whatever text a "content" ROM carries as a QR overlay, using
- *         the reusable qr_gfx library.  Knows nothing about diagnostics, so it
+ * \detail Renders the text from its configuration as a QR overlay, using the
+ *         reusable qr_gfx library.  Knows nothing about diagnostics, so it
  *         serves any "show this QR on screen" need (pairing codes, config/Wi-Fi
- *         URLs, ...).  Empty content hides the QR; the user can dismiss it with
- *         the [x] button or Esc.  base-only (no libc).
+ *         URLs, ...).  The payload is the config's "text" attribute (empty hides
+ *         the QR).  The config ROM is the idiomatic (re)configuration channel --
+ *         back it with a dynamic_rom or report_rom for content that changes at
+ *         runtime.  The user can dismiss the QR with the [x] button or Esc.
+ *         base-only (no libc).
  *
- *         ROMs:
- *           config  -- render attributes + <header> lines (see _parse_config)
- *           content -- <qr>PAYLOAD</qr>; PAYLOAD is the text to encode
+ *   <config version_cap="20" ecc="L" module_px="4" screen="panorama"
+ *           text="https://example.com/...">
+ *     <header text="Scan this with your phone"/>
+ *   </config>
  */
 
 #include <base/component.h>
 #include <base/attached_rom_dataspace.h>
 #include <base/log.h>
+#include <base/node.h>
 #include <util/string.h>
-#include <util/xml_node.h>
 #include <qr_gfx/overlay.h>
 
 namespace Qr_view { struct Main; using namespace Genode; }
@@ -25,8 +29,7 @@ struct Qr_view::Main : Qr_gfx::Dismiss_handler
 {
 	Env &_env;
 
-	Attached_rom_dataspace _config  { _env, "config"  };
-	Attached_rom_dataspace _content { _env, "content" };
+	Attached_rom_dataspace _config { _env, "config" };
 
 	struct Cfg { Qr_gfx::Config gfx { }; bool use_panorama = false; };
 
@@ -55,24 +58,22 @@ struct Qr_view::Main : Qr_gfx::Dismiss_handler
 
 	String<512> _payload { };
 
-	Signal_handler<Main> _config_handler  { _env.ep(), *this, &Main::_handle_config  };
-	Signal_handler<Main> _content_handler { _env.ep(), *this, &Main::_handle_content };
+	Signal_handler<Main> _config_handler { _env.ep(), *this, &Main::_handle_config };
 
 	Main(Env &env) : _env(env)
 	{
 		log("qr_view: started");
 		_config.sigh(_config_handler);
-		_content.sigh(_content_handler);
-		_handle_content();
+		_handle_config();
 	}
 
 	void dismiss() override { log("qr_view: dismissed by user"); }
 
-	Qr_gfx::Header _header() const
+	Qr_gfx::Header _header(Node const &n) const
 	{
 		Qr_gfx::Header h { };
-		_config.xml().for_each_sub_node("header", [&] (Xml_node const &l) {
-			h.add(l.decoded_content<String<96>>()); });
+		n.for_each_sub_node("header", [&] (Node const &l) {
+			h.add(l.attribute_value("text", String<96>())); });
 		return h;
 	}
 
@@ -81,19 +82,15 @@ struct Qr_view::Main : Qr_gfx::Dismiss_handler
 		_config.update();
 		_cfg = _parse_config();
 		_overlay.configure(_cfg.gfx);
-		_handle_content();
-	}
 
-	void _handle_content()
-	{
-		_content.update();
-		_payload = _content.xml().decoded_content<String<512>>();
+		Node const n = _config.node();
+		_payload = n.attribute_value("text", String<512>());
 
 		size_t const len = _payload.length() > 1 ? _payload.length() - 1 : 0;
 		if (len == 0) { _overlay.hide(); return; }
 
 		int const modules = _overlay.show((unsigned char const *)_payload.string(),
-		                                  len, _header());
+		                                  len, _header(n));
 		if (modules == 0)
 			warning("qr_view: content exceeds version-", _cfg.gfx.version_cap, " QR");
 		else

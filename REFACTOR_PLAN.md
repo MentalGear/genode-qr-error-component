@@ -61,9 +61,15 @@ binary mode stays internal to the fused `qr_diag`.
 1. [done] Extract `qr_gfx` lib; `qr_diag` uses it — identical behavior.
 2. [done] Extract `diag_model.h`; `qr_diag` uses it.
 3. [done] Add `qr_view` component (compiles, deployable, wraps `qr_gfx`).
-4. [todo] `qr_view` AC test (static content ROM → QR decodes).
+4. [done] `qr_view` AC test (`run/qr_view_ac1.run`): config `text="..."` → QR;
+   asserts "qr_view: QR ready" (also wired into the build-and-test CI).
 5. [todo, optional] decoupled Sculpt option behind a build flag.
 6. [todo, optional] depot recipe for `qr_view` / `api/qr_gfx`.
+
+Note discovered during step 4: in this Genode `Attached_rom_dataspace::xml()`
+returned `<empty/>` for the config/content ROMs; the `.node()` API works.  Use
+`.node()` (+ attributes) in new code -- `qr_view` reads its payload from a
+`text` attribute accordingly.
 
 ## Invariants preserved
 Default Sculpt image = fused `qr_diag`; `apply_qr_diag_overlay.sh` wiring, mailto

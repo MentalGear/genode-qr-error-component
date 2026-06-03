@@ -25,7 +25,7 @@ src/
   app/qr_diag/          fused diagnostic component (LIBS = base qr_gfx)
     main.cc             owns ROMs + timer + trigger/dismiss; uses qr_gfx + diag_model
     target.mk
-  app/qr_view/          generic QR component: a "content" ROM → qr_gfx overlay
+  app/qr_view/          generic QR component: config text="..." → qr_gfx overlay
     main.cc
     target.mk
   server/log_buf/       companion LOG server; buffers recent output as a Report/ROM
@@ -43,6 +43,7 @@ run/
   qr_diag_ac4.run       AC-4: version_cap=1 → graceful warning, no crash
   qr_diag_ac5.run       AC-5: 10 inject/recover cycles → all render correctly
   qr_diag_ac6.run       AC-6: log_buf feeds log tail into QR (fmt v3)
+  qr_view_ac1.run       generic qr_view renders config text="..." as a QR
 DEBUGGING_NOTES.md      Root causes found during 26.05 bring-up + reusable idioms
 PRD.md                  Full product requirements and wire-format specification
 REFACTOR_PLAN.md        Module split (qr_gfx lib + diag_model header + qr_view)

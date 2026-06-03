@@ -183,6 +183,11 @@ jobs:
           make -C ~/genode/build/x86_64 run/qr_diag_ac6 KERNEL=hw BOARD=pc \
             2>&1 | tee /tmp/ac6.log
 
+      - name: "qr_view: generic component renders config text as a QR"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_view_ac1 KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/qr_view_ac1.log
+
       # ------------------------------------------------------------------ #
       # 11. Demo ISO (Sculpt-style motif WM, mailto QR, plug-and-play)     #
       # ------------------------------------------------------------------ #
