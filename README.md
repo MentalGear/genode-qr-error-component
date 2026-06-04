@@ -58,6 +58,20 @@ rebuild_sculpt_manager_depot.sh  Rebuilds the patched sculpt_manager depot binar
 qemu_smoke_test.sh      Headless QEMU functional smoke (asserts usb_hid binds a HID device)
 ```
 
+## Components
+
+The renderer is factored into a reusable library + thin components (see
+[`REFACTOR_PLAN.md`](REFACTOR_PLAN.md)); each has its own README with a
+screenshot:
+
+| Component | Role | Docs |
+|---|---|---|
+| **qr_gfx** (lib) | generic QR encode + on-screen overlay (`[x]`/Esc, modal focus) | [src/lib/qr_gfx](src/lib/qr_gfx/README.md) |
+| **qr_diag** (app) | fused Sculpt diagnostic: watch reports → trigger → render | [src/app/qr_diag](src/app/qr_diag/README.md) |
+| **qr_view** (app) | generic: render config `text="…"` as a QR | [src/app/qr_view](src/app/qr_view/README.md) |
+| **diag_provider** (app) | decoupled: emit the `qr_view` config as a Report (no rendering) | [src/app/diag_provider](src/app/diag_provider/README.md) |
+| **diag_model** (header) | parse Sculpt reports → payload (failures, `mailto:`, binary bundle) | [include/diag_model/model.h](include/diag_model/model.h) |
+
 ## Prerequisites
 
 | Requirement | Version |
@@ -120,11 +134,21 @@ tool/autopilot -t x86_64-pc-hw \
 
 ## CI pipelines
 
-| Pipeline | Trigger | What it builds | Artifact |
+The split is by cost: the **cheap correctness gate runs on every push**; the
+**expensive full-OS image builds are on demand only** (they download ~300 MB of
+Sculpt depot packages and take ~60–90 min, so running them per-push would be
+wasteful).
+
+| Pipeline / job | Trigger | What it builds | Artifact |
 |---|---|---|---|
-| **build-and-test** | Every push to `main` / `claude/**`, every PR | Compile + 4 AC tests + standalone demo ISO | `qr_diag_demo-iso` (30 days) |
-| **sculpt-image** | Manual only (`workflow_dispatch`) | Full Sculpt 26 OS ISO with `qr_diag` auto-loaded | `sculpt-qr-iso` (30 days) |
-| **sculpt-usb-hid** | Manual (`workflow_dispatch`) + push to the feature branch | Sculpt 26 OS ISO with **sticky `usb_hid`** (Apple Magic Keyboard/Trackpad keep working across unplug/replug), then a functional QEMU smoke test | `sculpt-usbhid-iso` (30 days) |
+| **build-and-test** (job 1) | **Every push** to `main` / `claude/**`, every PR | Compile (lib + 3 apps + server) + the QEMU AC tests — `qr_diag` ×4 (`ac1/ac4/ac5/ac6`), `qr_view`, decoupled `qr_split` — + the standalone demo ISO | `qr_diag_demo-iso` (30 days) |
+| **build-and-test → sculpt-image** (job 2) | **On demand** (`workflow_dispatch`, input `build_sculpt_image=true`) | Full Sculpt 26 OS ISO with `qr_diag` auto-loaded | `sculpt-qr-iso` (30 days) |
+| **sculpt-usb-hid** | **On demand** (`workflow_dispatch`) | Sculpt 26 OS ISO with **sticky `usb_hid`** (Apple Magic Keyboard/Trackpad keep working across unplug/replug), then a functional QEMU smoke test | `sculpt-usbhid-iso` (30 days) |
+
+Rationale: compiles + headless QEMU AC tests are a few minutes total and gate
+correctness, so they run on every push. The two full-Sculpt builds are heavy and
+produce flashable ISOs you only need occasionally, so they are triggered from the
+**Actions → Run workflow** button (the `sculpt-usb-hid` push trigger was removed).
 
 ### Triggering the standalone demo ISO (automatic)
 

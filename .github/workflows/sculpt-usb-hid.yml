@@ -18,10 +18,11 @@ name: Build Sculpt OS (sticky usb_hid)
 # The qr_diag component is carried along unchanged (same sculpt_qr ingredient
 # set), so the image still auto-renders the diagnostic QR on a real failure.
 
+# ON DEMAND ONLY: this builds a full Sculpt image (rebuilds sculpt_manager,
+# downloads ~300 MB of depot packages, ~60-90 min), so it is never run on push --
+# trigger it from the Actions tab ("Run workflow") when you want the ISO.
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/focused-bardeen-hW8U4"]
 
 defaults:
   run:
