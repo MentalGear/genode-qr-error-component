@@ -9,7 +9,12 @@ platform: pc
 system:   pc
 gpu:      intel
 
-# qr_diag is built from source (not from depot)
+# qr_diag is built from source (not from depot) and added as an always-on,
+# storage-free runtime child by apply_qr_diag_overlay.sh (which patches the
+# base 'option/sculpt' runtime, beside the gui + report children, so it can read
+# the runtime 'state' report without the depot-deploy subsystem).  It is NOT a
+# 'option: qr_diag' deploy entry -- that path only starts once a writable file
+# system (default_fs_rw) is configured, so it never runs on a disk-less boot.
 build: app/qr_diag
 
 import: pkg/sculpt_drivers-pc
@@ -17,7 +22,6 @@ import: pkg/sculpt_drivers-pc
 option: download_debug_info black_hole trace_logger
 option: audio mixer system_clock acpi_support recall_fs touchpad
 option: log_view
-option: qr_diag
 
 depot: genodelabs alex-ab chelmuth cnuke cproc jschlatow nfeske skalk ssumpf
 

@@ -102,6 +102,10 @@ jobs:
           mkdir -p ~/genode/repos/world/src
           cp -r src/app    ~/genode/repos/world/src/
           cp -r src/server ~/genode/repos/world/src/
+          cp -r src/lib    ~/genode/repos/world/src/
+          mkdir -p ~/genode/repos/world/include ~/genode/repos/world/lib/mk
+          cp -r include/.  ~/genode/repos/world/include/
+          cp    lib/mk/*.mk ~/genode/repos/world/lib/mk/
 
           mkdir -p ~/genode/repos/world/run
           cp run/*.run ~/genode/repos/world/run/
@@ -179,6 +183,16 @@ jobs:
           make -C ~/genode/build/x86_64 run/qr_diag_ac6 KERNEL=hw BOARD=pc \
             2>&1 | tee /tmp/ac6.log
 
+      - name: "qr_view: generic component renders config text as a QR"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_view_ac1 KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/qr_view_ac1.log
+
+      - name: "decoupled: diag_provider -> report_rom -> qr_view renders QR"
+        run: |
+          make -C ~/genode/build/x86_64 run/qr_split_ac1 KERNEL=hw BOARD=pc \
+            2>&1 | tee /tmp/qr_split_ac1.log
+
       # ------------------------------------------------------------------ #
       # 11. Demo ISO (Sculpt-style motif WM, mailto QR, plug-and-play)     #
       # ------------------------------------------------------------------ #
@@ -251,16 +265,14 @@ jobs:
           retention-days: 30
 
   # ------------------------------------------------------------------ #
-  # Sculpt OS image — only when explicitly requested via workflow_dispatch
-  # (downloads ~300 MB of Sculpt depot packages; ~60-90 min build time)
-  # Also runs automatically on push to the feature branch for CI verification.
+  # Sculpt OS image — ON DEMAND ONLY (workflow_dispatch with the input set).
+  # Downloads ~300 MB of Sculpt depot packages; ~60-90 min build time, so it is
+  # never run automatically on push.
   # ------------------------------------------------------------------ #
   sculpt-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    if: >
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/claude/modest-knuth-mvbNj')
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_sculpt_image == 'true'
 
     steps:
       - uses: actions/checkout@v4
@@ -317,6 +329,10 @@ jobs:
           mkdir -p ~/genode/repos/world/src
           cp -r src/app    ~/genode/repos/world/src/
           cp -r src/server ~/genode/repos/world/src/
+          cp -r src/lib    ~/genode/repos/world/src/
+          mkdir -p ~/genode/repos/world/include ~/genode/repos/world/lib/mk
+          cp -r include/.  ~/genode/repos/world/include/
+          cp    lib/mk/*.mk ~/genode/repos/world/lib/mk/
 
           mkdir -p ~/genode/repos/world/run
           cp run/*.run ~/genode/repos/world/run/
