@@ -7,7 +7,13 @@
 # ---- same as default-pc.sculpt ----
 platform: pc
 system:   pc
-gpu:      intel
+
+# iMac 2019 27" has a 5120x2880 (5K) panel driven by the AMD GPU, and the CPU's
+# Intel iGPU typically has no connected output.  Raise the framebuffer cap from
+# the default 3840x2160 (4K) to the panel's native 5K, and drop 'gpu: intel' so
+# the Intel GPU isn't pulled in (the panel is on AMD; the firmware boot_fb GOP
+# drives the display).  See sculpt/fb/imac.
+fb: imac
 
 # qr_diag is built from source (not from depot) and added as an always-on,
 # storage-free runtime child by apply_qr_diag_overlay.sh (which patches the
